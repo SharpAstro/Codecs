@@ -64,6 +64,9 @@ internal ref struct JpegCore
     private bool _progressive;
     private bool _jfif;
     private int _app14ColorTransform = -1;
+    // A four-component stream's output is its CMYK samples, not RGBA (JpegDecoder.DecodeCmykTo). Set at
+    // construction, before the header is read.
+    private bool _literalCmyk;
     private int _rgbCount;
     private int _restartInterval;
     private int _todo;
@@ -209,10 +212,13 @@ internal ref struct JpegCore
     /// before strips. Tests use it as the reference the strip pipeline has to reproduce byte for byte.</param>
     /// <param name="region">Decode only this rectangle of the output (see <see cref="SetRegion"/>); the sink then
     /// receives only its rows, <c>region.Width</c> pixels wide.</param>
-    internal static JpegDecodeStats Run<TSink>(ReadOnlySpan<byte> data, int scale, ref TSink sink, bool forceWholePlanes = false, JpegRegion? region = null)
+    /// <param name="literalCmyk">A four-component stream's rows carry its CMYK samples (see
+    /// <see cref="JpegDecoder.DecodeCmykTo"/>) instead of RGBA.</param>
+    internal static JpegDecodeStats Run<TSink>(ReadOnlySpan<byte> data, int scale, ref TSink sink, bool forceWholePlanes = false, JpegRegion? region = null,
+        bool literalCmyk = false)
         where TSink : IJpegRowSink, allows ref struct
     {
-        var core = new JpegCore(data, scale, forceWholePlanes);
+        var core = new JpegCore(data, scale, forceWholePlanes) { _literalCmyk = literalCmyk };
         long peak;
         try
         {
@@ -232,7 +238,7 @@ internal ref struct JpegCore
 
         // The stream would not stream (see DecodeBody). The sink has some of its rows already; the whole-plane
         // engine delivers all of them again from row 0.
-        var again = new JpegCore(data, scale, wholePlanes: true);
+        var again = new JpegCore(data, scale, wholePlanes: true) { _literalCmyk = literalCmyk };
         try
         {
             again.ReadHeader();
@@ -743,7 +749,34 @@ internal ref struct JpegCore
             var c1 = rows[1].Arr.AsSpan(rows[1].Off);
             var c2 = rows[2].Arr.AsSpan(rows[2].Off);
             var c3 = rows[3].Arr.AsSpan(rows[3].Off);
-            if (_app14ColorTransform == 0)
+            if (_literalCmyk)
+            {
+                // CMYK as libjpeg's JCS_CMYK output gives it: a YCCK stream (transform 2) converted back, C = 255 - R
+                // and so on with K as stored (jdcolor.c ycck_cmyk_convert); every other stream, tagged transform 0
+                // or untagged, as stored. Never inverted for the Adobe marker.
+                if (_app14ColorTransform == 2)
+                {
+                    JpegColor.YCbCrToRgbaRow(outRow, y, c1, c2, width);
+                    for (var i = 0; i < width; ++i)
+                    {
+                        outRow[i * 4 + 0] = (byte)(255 - outRow[i * 4 + 0]);
+                        outRow[i * 4 + 1] = (byte)(255 - outRow[i * 4 + 1]);
+                        outRow[i * 4 + 2] = (byte)(255 - outRow[i * 4 + 2]);
+                        outRow[i * 4 + 3] = c3[i];
+                    }
+                }
+                else
+                {
+                    for (var i = 0; i < width; ++i)
+                    {
+                        outRow[i * 4 + 0] = y[i];
+                        outRow[i * 4 + 1] = c1[i];
+                        outRow[i * 4 + 2] = c2[i];
+                        outRow[i * 4 + 3] = c3[i];
+                    }
+                }
+            }
+            else if (_app14ColorTransform == 0)
             {
                 // Plain Adobe CMYK: fold K into each ink channel.
                 for (var i = 0; i < width; ++i)
