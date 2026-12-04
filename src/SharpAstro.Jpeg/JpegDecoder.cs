@@ -97,6 +97,31 @@ public static class JpegDecoder
     }
 
     /// <summary>
+    /// Decodes a four-component stream into a caller-supplied buffer as its CMYK samples, four bytes a pixel (C, M, Y,
+    /// K) tightly packed at <c>width * 4</c> bytes a row, and returns the decoded size: what libjpeg's <c>JCS_CMYK</c>
+    /// output gives. A YCCK stream (Adobe transform 2) is converted back to CMYK; any other is its samples as stored.
+    /// <para>Nothing is inverted for the Adobe marker, because what the samples mean is the container's to say.
+    /// <see cref="DecodeTo"/> reads an Adobe CMYK file as Photoshop writes one, inverted, which is right for a
+    /// standalone file. A PDF takes the samples literally and inverts only through its <c>/Decode</c> array
+    /// (pdfium: libjpeg's samples, then <c>/Decode</c>, then the CMYK conversion), so a PDF reader decodes here and
+    /// converts itself. One Ghostscript-written deck stored plain CMYK under the Adobe marker, and
+    /// <see cref="DecodeTo"/> drew it as its negative.</para>
+    /// <para>The size the buffer needs is <see cref="JpegInfo.ScaledSize"/> at <paramref name="scale"/>, width times
+    /// height times four. It is checked against the frame header before anything is written.</para>
+    /// </summary>
+    /// <exception cref="InvalidDataException">The stream is not a decodable JPEG.</exception>
+    /// <exception cref="ArgumentException">The stream does not have four components, or the destination is too
+    /// small.</exception>
+    public static (int Width, int Height) DecodeCmykTo(ReadOnlySpan<byte> data, Span<byte> cmykDestination, JpegScale scale = JpegScale.Full)
+    {
+        if (ReadInfo(data).Components != 4)
+            throw new ArgumentException("A CMYK decode needs a four-component stream.", nameof(data));
+        var sink = new JpegDestinationSink(cmykDestination);
+        JpegCore.Run(data, ValidateScale(scale), ref sink, literalCmyk: true);
+        return (sink.Width, sink.Height);
+    }
+
+    /// <summary>
     /// Decodes one rectangle of the image into a caller-supplied RGBA buffer, tightly packed at
     /// <c>region.Width * 4</c> bytes per row, and returns the region's size. For a viewer that shows part of a large
     /// scan this is the entry point that does not pay for the rest of it.

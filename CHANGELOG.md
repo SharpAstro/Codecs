@@ -14,6 +14,18 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 3.43
+
+**`SharpAstro.Jpeg`: a CMYK stream's samples as stored.** `JpegDecoder.DecodeCmykTo(data, cmykDestination, scale)`
+writes a four-component stream as C, M, Y, K, four bytes a pixel, the way libjpeg's `JCS_CMYK` output gives them: a
+YCCK stream (Adobe transform 2) converted back to CMYK, any other stream as stored, and nothing inverted for the Adobe
+marker. `DecodeTo` still reads an Adobe CMYK file as Photoshop writes one, inverted, which is right for a standalone
+file. A PDF takes the samples literally and inverts only through its `/Decode` array, so a PDF reader needs the
+samples themselves: a Ghostscript-written lecture deck stored plain CMYK under the Adobe marker, and the Drawboard PDF
+viewer drew its plots as their negatives. A three-component stream is refused rather than handed back as RGBA under
+the wrong name. `JpegCmykDecodeTests` ties the two decodes exactly at every scale: `DecodeTo`'s R, G and B are
+`Blinn8x8(C, K)`, `Blinn8x8(M, K)` and `Blinn8x8(Y, K)` of these samples.
+
 ## 3.42
 
 **`SharpAstro.Jpeg`: decode to one byte a pixel without making the RGBA.** `JpegDecoder.DecodeGrayTo(data,
