@@ -14,6 +14,15 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 3.44
+
+**`SharpAstro.Jpeg2000`: the RLCP, RPCL, PCRL and CPRL progression orders; Internet Archive scans decode.** Tier-2 now reads
+packets in all five T.800 orders (LRCP, RLCP, RPCL, PCRL, CPRL) as real loop nestings, for the envelope already supported (one
+tile, one tile-part, maximal precincts). Internet Archive PDFs store their page scans as RLCP 9/7 JP2 files, which were refused
+and drew blank (Codecs #112). OpenJPEG fixtures per order make each nesting matter (lossless exact, 9/7 within the measured
+tolerance), and two real scan images from IA_addresssettingfo01miss (public domain) are committed and compared with live
+`opj_decompress`. POC, tiles, tile-parts, precincts and SOP/EPH are still refused.
+
 ## 3.43
 
 **`SharpAstro.Jpeg`: a CMYK stream's samples as stored.** `JpegDecoder.DecodeCmykTo(data, cmykDestination, scale)`
