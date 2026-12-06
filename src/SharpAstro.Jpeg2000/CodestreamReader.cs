@@ -538,12 +538,6 @@ internal static class CodestreamReader
             throw new NotSupportedException(
                 $"JPEG 2000: this tile is split into {header.TileParts.Count} tile-parts, which is rung 3.");
 
-        if (header.Progression != ProgressionOrder.Lrcp)
-            throw new NotSupportedException(
-                $"JPEG 2000: progression order {header.Progression} is not implemented; only LRCP is. " +
-                "With one tile and maximal precincts the five orders differ only in how they nest layer, " +
-                "resolution and component, and only LRCP's nesting has a fixture behind it.");
-
         if (header.UseSopMarkers || header.UseEphMarkers)
             throw new NotSupportedException(
                 "JPEG 2000: SOP and EPH markers are not implemented; they are rung 3.");
