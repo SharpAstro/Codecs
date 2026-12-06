@@ -102,7 +102,7 @@ public sealed record Jpeg2000Info(
 /// with no palette, component mapping or channel definition, holding any number of
 /// 1-to-16-bit unsigned components of one precision, in a single tile, at full
 /// resolution, coded in any number of quality layers with maximal precincts and
-/// LRCP progression: losslessly with the reversible 5/3 wavelet, or lossily with
+/// any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL): losslessly with the reversible 5/3 wavelet, or lossily with
 /// the irreversible 9/7 wavelet and scalar quantization, with or without the
 /// matching component transform (RCT or ICT). That is rungs 1 and 2 of
 /// <c>roadmap/jpx.md</c>, with quality layers brought forward from rung 3

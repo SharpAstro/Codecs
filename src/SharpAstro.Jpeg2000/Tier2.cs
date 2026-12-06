@@ -44,7 +44,9 @@ internal static class Tier2
         // B.12.1: each order is a real nesting of layer (l), resolution (r), component (c) and
         // precinct position (p). With maximal precincts every resolution of every component is one
         // precinct at the tile origin, so the position loop has exactly one step; it is kept as a
-        // visible step so custom precincts only have to widen it. A COC can give components
+        // visible step. Custom precincts are more than a wider count here: RPCL, PCRL and CPRL step
+        // positions over the reference grid, across components with their own subsampling and
+        // precinct sizes (B.12.1.3 to B.12.1.5), so the loop needs the grid, not just `positions`. A COC can give components
         // different numbers of decomposition levels, and a component simply has no packet at a
         // resolution it does not have (every nesting skips it through Visit).
         var layers = header.Layers;
