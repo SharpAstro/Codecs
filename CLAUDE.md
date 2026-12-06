@@ -598,7 +598,7 @@ with no way to tell which one is wrong.
 The envelope as of 3.16 (rungs 1, 2 and 5, plus the parts of rungs 3 and 4 that real PDFs carry), and
 everything outside it throws `NotSupportedException` naming the feature *and the rung that owns it*:
 any number of 1-to-16-bit unsigned components of one precision with no subsampling, one tile, one
-tile-part, any number of quality layers, maximal precincts, LRCP, no code-block style flags; 5/3 with
+tile-part, any number of quality layers, maximal precincts, any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL; 3.44, Codecs #112, with an Internet Archive scan fixture), no code-block style flags; 5/3 with
 no quantization or 9/7 with scalar quantization (derived or expounded), RCT or ICT when COD asks;
 COC/QCC in the main header; a raw codestream, or a JP2 file with no `pclr`, `cmap` or `cdef` box.
 
@@ -612,7 +612,7 @@ Jpeg2000Decoder      (public: Decode(codestream or JP2[, reduce]) / ReductionFor
   → TileComponent    (Annex B geometry, one per component: resolutions, subbands with their E-3
                       step sizes, code-block grid -- computed from DECLARED numbers, so this is
                       where the ceilings are charged)
-  → Tier2            (B.9/B.10 packet headers, LRCP over layer/resolution/component: inclusion,
+  → Tier2            (B.9/B.10 packet headers, all five progression orders as loop nestings, e.g. LRCP over layer/resolution/component: inclusion,
                       zero bit-planes, pass counts, lengths -- state carried ACROSS layers)
   →   TagTree        (B.10.2) + PacketBitReader (B.10.1, the 0xFF bit-stuffing rule)
   → BlockDecoder     (Annex D EBCOT: three passes per bit-plane over the Table D.1/D.2/D.3 contexts,
