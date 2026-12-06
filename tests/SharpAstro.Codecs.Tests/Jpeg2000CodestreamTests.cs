@@ -108,7 +108,14 @@ public class Jpeg2000CodestreamTests
     {
         var header = CodestreamReader.Read(Fixture(name));
 
-        header.Progression.ShouldBe(ProgressionOrder.Lrcp);
+        // The fixtures named for another order (rgb-rlcp-layers3 and its three siblings, Codecs #112)
+        // declare it; every other one is LRCP. Jpeg2000ProgressionOrderTests asserts the four more strictly.
+        var order = name.Contains("-rlcp-", StringComparison.Ordinal) ? ProgressionOrder.Rlcp
+            : name.Contains("-rpcl-", StringComparison.Ordinal) ? ProgressionOrder.Rpcl
+            : name.Contains("-pcrl-", StringComparison.Ordinal) ? ProgressionOrder.Pcrl
+            : name.Contains("-cprl-", StringComparison.Ordinal) ? ProgressionOrder.Cprl
+            : ProgressionOrder.Lrcp;
+        header.Progression.ShouldBe(order);
         header.UseSopMarkers.ShouldBeFalse();
         header.UseEphMarkers.ShouldBeFalse();
         header.TileParts.Count.ShouldBe(1);

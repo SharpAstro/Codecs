@@ -18,7 +18,19 @@ namespace SharpAstro.Codecs.Tests;
 /// <para>
 /// <b>Mutation check</b> (deliberate bugs in <c>Tier2.ReadPackets</c>, one at a time, restored
 /// after each): RLCP with l and c swapped, PCRL with c and r swapped, CPRL nested as PCRL, RPCL
-/// nested as LRCP. Results are recorded below.
+/// nested as LRCP. Results, each run over this class alone with the source restored afterwards:
+/// <list type="bullet">
+/// <item>RLCP with l and c swapped: caught, 2 tests fail (the rlcp lossless and 9/7 cases only).</item>
+/// <item>PCRL with c and r swapped: caught, 2 fail (the pcrl lossless and 9/7 cases only).</item>
+/// <item>RPCL nested as LRCP: caught, 2 fail (the rpcl cases).</item>
+/// <item>CPRL nested as PCRL: NOT run, because it is an equivalent mutant. With maximal precincts
+/// the position loop has one step, so (c, p, r, l) and (p, c, r, l) visit the packets in the
+/// same sequence and no decoder output can differ. It becomes observable only with custom
+/// precincts, which are still refused. Instead CPRL with c and r swapped (that is RPCL) was
+/// run: caught, 2 fail (the cprl cases).</item>
+/// </list>
+/// Each mutation fails only its own order's cases, so the four orders are told apart from one
+/// another by the fixtures and not merely from LRCP.
 /// </para>
 /// </summary>
 public class Jpeg2000ProgressionOrderTests
