@@ -20,9 +20,6 @@ namespace SharpAstro.Codecs.Tests;
 /// </summary>
 public class Jpeg2000IrreversibleTests
 {
-    private const int PeakTolerance = 1;
-    private const double DifferingShareTolerance = 0.01;
-
     private static string LossyDirectory =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-lossy");
 
@@ -56,17 +53,7 @@ public class Jpeg2000IrreversibleTests
         decoded.Height.ShouldBe(expected.Height);
         decoded.Components.ShouldBe(expected.Components);
 
-        var peak = 0;
-        var differing = 0;
-        for (var i = 0; i < expected.Samples.Length; i++)
-        {
-            var difference = Math.Abs(decoded.Samples[i] - expected.Samples[i]);
-            peak = Math.Max(peak, difference);
-            if (difference != 0) differing++;
-        }
-
-        peak.ShouldBeLessThanOrEqualTo(PeakTolerance);
-        ((double)differing / expected.Samples.Length).ShouldBeLessThanOrEqualTo(DifferingShareTolerance);
+        OpenJpegOracle.AssertWithinTolerance(decoded.Samples, expected.Samples);
     }
 
     /// <summary>

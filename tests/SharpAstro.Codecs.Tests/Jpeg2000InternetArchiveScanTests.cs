@@ -14,9 +14,6 @@ namespace SharpAstro.Codecs.Tests;
 /// </summary>
 public class Jpeg2000InternetArchiveScanTests
 {
-    private const int PeakTolerance = 1;
-    private const double DifferingShareTolerance = 0.01;
-
     public static TheoryData<string> Scans => new()
     {
         "ia-addresssettingfo01miss-p1",
@@ -74,16 +71,6 @@ public class Jpeg2000InternetArchiveScanTests
         var expected = OpenJpegOracle.Decode(bytes, ".ppm");
 
         decoded.Samples.Length.ShouldBe(expected.Samples.Length);
-        var peak = 0;
-        var differing = 0;
-        for (var i = 0; i < expected.Samples.Length; i++)
-        {
-            var difference = Math.Abs(decoded.Samples[i] - expected.Samples[i]);
-            peak = Math.Max(peak, difference);
-            if (difference != 0) differing++;
-        }
-
-        peak.ShouldBeLessThanOrEqualTo(PeakTolerance);
-        ((double)differing / expected.Samples.Length).ShouldBeLessThanOrEqualTo(DifferingShareTolerance);
+        OpenJpegOracle.AssertWithinTolerance(decoded.Samples, expected.Samples);
     }
 }

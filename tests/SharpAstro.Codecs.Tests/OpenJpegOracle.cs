@@ -29,6 +29,27 @@ namespace SharpAstro.Codecs.Tests;
 /// </summary>
 internal static class OpenJpegOracle
 {
+    /// <summary>The measured 9/7 tolerance against OpenJPEG: every sample within 1, at most 1% differing.</summary>
+    private const int PeakTolerance = 1;
+    private const double DifferingShareTolerance = 0.01;
+
+    /// <summary>Asserts <paramref name="actual"/> is within the measured 9/7 tolerance of <paramref name="expected"/>.</summary>
+    public static void AssertWithinTolerance(ushort[] actual, ushort[] expected)
+    {
+        if (actual.Length != expected.Length) throw new Xunit.Sdk.XunitException($"Sample counts differ: {actual.Length} vs {expected.Length}");
+        var peak = 0;
+        var differing = 0;
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var difference = Math.Abs(actual[i] - expected[i]);
+            peak = Math.Max(peak, difference);
+            if (difference != 0) differing++;
+        }
+
+        if (peak > PeakTolerance) throw new Xunit.Sdk.XunitException($"Peak difference {peak} exceeds {PeakTolerance}");
+        var share = (double)differing / expected.Length;
+        if (share > DifferingShareTolerance) throw new Xunit.Sdk.XunitException($"{share:P2} of samples differ, over {DifferingShareTolerance:P0}");
+    }
     /// <summary>The pinned release. Asserted at run time, not just at download time.</summary>
     private const string PinnedVersion = "2.5.4";
 
@@ -68,7 +89,7 @@ internal static class OpenJpegOracle
         Directory.CreateDirectory(scratch);
         var stem = Path.Combine(scratch, Guid.NewGuid().ToString("n"));
         // opj_decompress picks the reader from the extension, so a JP2 file needs .jp2.
-        var input = stem + (codestream.Length > 12 && codestream[4] == (byte)'j' && codestream[5] == (byte)'P' ? ".jp2" : ".j2k");
+        var input = stem + (SharpAstro.Jpeg2000.Jpeg2000Decoder.IsJp2(codestream) ? ".jp2" : ".j2k");
         var output = stem + extension;
 
         try
