@@ -67,7 +67,8 @@ internal static class OpenJpegOracle
         var scratch = Path.Combine(AppContext.BaseDirectory, "jpeg2000-oracle-tmp");
         Directory.CreateDirectory(scratch);
         var stem = Path.Combine(scratch, Guid.NewGuid().ToString("n"));
-        var input = stem + ".j2k";
+        // opj_decompress picks the reader from the extension, so a JP2 file needs .jp2.
+        var input = stem + (codestream.Length > 12 && codestream[4] == (byte)'j' && codestream[5] == (byte)'P' ? ".jp2" : ".j2k");
         var output = stem + extension;
 
         try
