@@ -97,6 +97,16 @@ FIXTURES=(
     # two layers.
     "rgb-layers2-struct64|rgbstruct|64|64|-r 10,1 -b 16,16"
 
+    # The four other progression orders (T.800 B.12.1), each on three components with three
+    # layers, a code-block grid (so tag trees carry state) and the default five levels, so the
+    # orders visit the packets in different sequences. Lossless RCT: the source is the answer.
+    # opj_compress has no switch for a COC (per-component levels), so no fixture here gives one
+    # component fewer levels under a resolution-major order; Jpeg2000ProgressionOrderTests says so.
+    "rgb-rlcp-layers3|rgbstruct|64|64|-p RLCP -r 20,5,1 -b 8,8"
+    "rgb-rpcl-layers3|rgbstruct|64|64|-p RPCL -r 20,5,1 -b 8,8"
+    "rgb-pcrl-layers3|rgbstruct|64|64|-p PCRL -r 20,5,1 -b 8,8"
+    "rgb-cprl-layers3|rgbstruct|64|64|-p CPRL -r 20,5,1 -b 8,8"
+
     # The JP2 file format around a lossless codestream, which is what a .jp2
     # output name makes opj_compress write: signature, file type, a header with
     # an enumerated colour specification (sRGB for three components, greyscale
@@ -131,7 +141,20 @@ LOSSY=(
     # The shape of the two 9/7 images measured in real PDFs: RGB, ICT, several
     # layers.
     "lossy97-rgb-layers3|rgbstruct|64|64|-I -r 40,20,8 -b 16,16"
+    # The other progression orders, 9/7 with ICT and three layers.
+    "lossy97-rgb-rlcp-layers3|rgbstruct|64|64|-I -p RLCP -r 40,20,8 -b 16,16"
+    "lossy97-rgb-rpcl-layers3|rgbstruct|64|64|-I -p RPCL -r 40,20,8 -b 16,16"
+    "lossy97-rgb-pcrl-layers3|rgbstruct|64|64|-I -p PCRL -r 40,20,8 -b 16,16"
+    "lossy97-rgb-cprl-layers3|rgbstruct|64|64|-I -p CPRL -r 40,20,8 -b 16,16"
 )
+
+# ONLY="name name ..." writes just those fixtures (names without extension), so adding one does
+# not rewrite the rest: opj_compress output is deterministic, but a pinned-version change is not.
+selected() {
+    [ -z "${ONLY:-}" ] && return 0
+    case " $ONLY " in *" $1 "*) return 0 ;; esac
+    return 1
+}
 
 source_extension() {
     case "$1" in
@@ -143,6 +166,7 @@ source_extension() {
 echo "[jpeg2000 fixtures] writing to $OUT"
 for spec in "${FIXTURES[@]}"; do
     IFS='|' read -r name pattern w h extra <<< "$spec"
+    selected "$name" || continue
     ext="$(source_extension "$pattern")"
     src="$OUT/$name.$ext"
     # opj_compress picks its container from the output name: .jp2 wraps the
@@ -192,6 +216,7 @@ mkdir -p "$LOSSY_OUT"
 echo "[jpeg2000 fixtures] writing lossy codestreams to $LOSSY_OUT"
 for spec in "${LOSSY[@]}"; do
     IFS='|' read -r name pattern w h extra <<< "$spec"
+    selected "$name" || continue
     src="$SCRATCH/$name.$(source_extension "$pattern")"
     j2k="$LOSSY_OUT/$name.j2k"
 
@@ -200,6 +225,8 @@ for spec in "${LOSSY[@]}"; do
     "$COMPRESS" -i "$src" -o "$j2k" $extra > /dev/null 2>&1
     printf '  %-24s %6s bytes  %s\n' "$name.j2k" "$(wc -c < "$j2k")" "$extra"
 done
+
+[ -z "${ONLY:-}" ] || exit 0
 
 # Four components, which no PNM carries, so the source is a planar .raw (what
 # opj_compress reads with -F) and lives in a directory of its own beside the

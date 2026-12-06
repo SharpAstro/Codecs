@@ -11,12 +11,11 @@ namespace SharpAstro.Jpeg2000;
 /// tier-1. It never touches a coefficient.
 /// <para>
 /// The envelope keeps the packet sequence simple: one tile, and maximal precincts
-/// so each resolution of each component is a single precinct. Under LRCP that is
-/// one packet per layer, resolution and component, nested in that order. The five
-/// progression orders differ only in how they nest those loops, which is why
-/// <see cref="CodestreamReader"/> still refuses the other four rather than
-/// accepting them for free: with several layers and components they really do
-/// visit the packets in different sequences, and only this one has a fixture.
+/// so each resolution of each component is a single precinct. That is one packet
+/// per layer, resolution and component, and the five progression orders (LRCP,
+/// RLCP, RPCL, PCRL, CPRL) are the five nestings of those loops, each written out
+/// in <see cref="ReadPackets"/> rather than collapsed, because with several layers
+/// and components they really do visit the packets in different sequences.
 /// </para>
 /// <para>
 /// <b>Layers are where tier-2 becomes stateful.</b> A code-block's inclusion,
@@ -42,20 +41,63 @@ internal static class Tier2
         var resolutions = 0;
         foreach (var component in components) resolutions = Math.Max(resolutions, component.Resolutions.Length);
 
-        // B.12.1.1, LRCP: layer, then resolution, then component, then precinct, the last of which is
-        // length 1 here. A COC can give components different numbers of decomposition levels, and a
-        // component simply has no packet at a resolution it does not have.
-        for (var layer = 0; layer < header.Layers; layer++)
+        // B.12.1: each order is a real nesting of layer (l), resolution (r), component (c) and
+        // precinct position (p). With maximal precincts every resolution of every component is one
+        // precinct at the tile origin, so the position loop has exactly one step; it is kept as a
+        // visible step so custom precincts only have to widen it. A COC can give components
+        // different numbers of decomposition levels, and a component simply has no packet at a
+        // resolution it does not have (every nesting skips it through Visit).
+        var layers = header.Layers;
+        const int positions = 1;
+
+        switch (header.Progression)
         {
-            for (var r = 0; r < resolutions; r++)
-            {
-                foreach (var component in components)
-                {
-                    if (r >= component.Resolutions.Length) continue;
-                    offset = ReadPacket(component.Resolutions[r], data, offset, layer);
-                }
-            }
+            case ProgressionOrder.Lrcp:
+                for (var l = 0; l < layers; l++)
+                    for (var r = 0; r < resolutions; r++)
+                        for (var c = 0; c < components.Length; c++)
+                            for (var p = 0; p < positions; p++)
+                                offset = Visit(components, c, r, p, l, data, offset);
+                break;
+            case ProgressionOrder.Rlcp:
+                for (var r = 0; r < resolutions; r++)
+                    for (var l = 0; l < layers; l++)
+                        for (var c = 0; c < components.Length; c++)
+                            for (var p = 0; p < positions; p++)
+                                offset = Visit(components, c, r, p, l, data, offset);
+                break;
+            case ProgressionOrder.Rpcl:
+                for (var r = 0; r < resolutions; r++)
+                    for (var p = 0; p < positions; p++)
+                        for (var c = 0; c < components.Length; c++)
+                            for (var l = 0; l < layers; l++)
+                                offset = Visit(components, c, r, p, l, data, offset);
+                break;
+            case ProgressionOrder.Pcrl:
+                for (var p = 0; p < positions; p++)
+                    for (var c = 0; c < components.Length; c++)
+                        for (var r = 0; r < resolutions; r++)
+                            for (var l = 0; l < layers; l++)
+                                offset = Visit(components, c, r, p, l, data, offset);
+                break;
+            case ProgressionOrder.Cprl:
+                for (var c = 0; c < components.Length; c++)
+                    for (var p = 0; p < positions; p++)
+                        for (var r = 0; r < resolutions; r++)
+                            for (var l = 0; l < layers; l++)
+                                offset = Visit(components, c, r, p, l, data, offset);
+                break;
+            default:
+                throw new NotSupportedException($"JPEG 2000: progression order {header.Progression} is not defined.");
         }
+    }
+
+    private static int Visit(TileComponent[] components, int c, int r, int position, int layer,
+        ReadOnlySpan<byte> data, int offset)
+    {
+        _ = position; // one precinct per resolution: see ReadPackets
+        var component = components[c];
+        return r >= component.Resolutions.Length ? offset : ReadPacket(component.Resolutions[r], data, offset, layer);
     }
 
     private static int ReadPacket(Resolution resolution, ReadOnlySpan<byte> data, int offset, int layer)
