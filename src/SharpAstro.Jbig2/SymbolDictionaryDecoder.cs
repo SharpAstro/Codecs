@@ -108,6 +108,8 @@ internal static class SymbolDictionaryDecoder
                 width += deltaWidth;
                 if (width <= 0)
                     throw new InvalidDataException($"JBIG2: symbol dictionary symbol has non-positive width {width}.");
+                // Kept a refusal (Codecs #115 audit): jbig2dec, run as a black box on this overrun,
+                // returns a blank page, not the right glyphs, so tolerating it would give wrong pixels.
                 if (newSymbols.Count >= p.NewSymbols)
                     throw new InvalidDataException("JBIG2: symbol dictionary codes more symbols than it declared.");
 
@@ -253,6 +255,8 @@ internal static class SymbolDictionaryDecoder
             exporting = !exporting;
         }
 
+        // Kept a refusal (Codecs #115 audit): with the header's export count short of what the runs
+        // export, jbig2dec draws wrong glyphs, so there is no right answer to tolerate towards.
         if (exported.Count != expected)
             throw new InvalidDataException(
                 $"JBIG2: symbol dictionary exported {exported.Count} symbols but declared {expected}.");

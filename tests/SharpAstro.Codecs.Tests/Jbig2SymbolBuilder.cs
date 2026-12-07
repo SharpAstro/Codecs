@@ -97,7 +97,8 @@ internal static class Jbig2SymbolBuilder
     /// </param>
     /// <param name="reExportImports">Export the inherited symbols too, ahead of the new ones.</param>
     public static byte[] SymbolDictionarySegment(
-        Jbig2Bitmap[] symbols, int template = 0, int importedCount = 0, bool reExportImports = false)
+        Jbig2Bitmap[] symbols, int template = 0, int importedCount = 0, bool reExportImports = false,
+        int? declaredNew = null, int? declaredExported = null, int? exportRun = null)
     {
         for (var i = 1; i < symbols.Length; i++)
             if (symbols[i].Height < symbols[i - 1].Height)
@@ -138,13 +139,13 @@ internal static class Jbig2SymbolBuilder
         // symbols followed by the new ones.
         var exported = symbols.Length + (reExportImports ? importedCount : 0);
         ex.Encode(mq, reExportImports ? 0 : importedCount);
-        ex.Encode(mq, exported);
+        ex.Encode(mq, exportRun ?? exported);   // exportRun/declared* let a test make the header disagree with the coded data
 
         var body = new List<byte>();
         WriteUInt16(body, (ushort)(template << 10));     // SDHUFF=0, SDREFAGG=0
         for (var i = 0; i < (template == 0 ? 8 : 2); i++) body.Add((byte)at[i]);
-        WriteUInt32(body, (uint)exported);
-        WriteUInt32(body, (uint)symbols.Length);         // new
+        WriteUInt32(body, (uint)(declaredExported ?? exported));
+        WriteUInt32(body, (uint)(declaredNew ?? symbols.Length));         // new
         body.AddRange(mq.Flush());
         return [.. body];
     }
