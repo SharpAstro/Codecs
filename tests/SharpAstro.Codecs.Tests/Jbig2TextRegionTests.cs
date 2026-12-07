@@ -108,7 +108,10 @@ public sealed class Jbig2TextRegionTests
         new(1, 0, 8), new(0, 6, 8),
     ];
 
-    /// <summary>Segments of the over-declared region, and of the stream coding only the first N.</summary>
+    /// <summary>
+    /// Segments of the region coding every placement and declaring <paramref name="declared"/> of them, and of
+    /// the region coding only the first <paramref name="declared"/> (all of them, when that is more) exactly.
+    /// </summary>
     internal static (byte[][] Overrun, byte[][] Exact) OverrunStreams(int declared)
     {
         byte[][] Segs(Jbig2SymbolBuilder.Placement[] pl, int? d) =>
@@ -120,17 +123,8 @@ public sealed class Jbig2TextRegionTests
                 Jbig2SymbolBuilder.TextRegionSegment(24, 16, Alphabet(), pl, declaredInstances: d), referredTo: [1]),
         ];
         var all = OverrunPlacements();
-        return (Segs(all, declared), Segs(all[..declared], null));
+        return (Segs(all, declared), Segs(all[..Math.Min(declared, all.Length)], null));
     }
-
-    private static byte[] OverrunStream(Jbig2SymbolBuilder.Placement[] placements, int? declared) =>
-        Jbig2StreamBuilder.Stream(
-            Jbig2StreamBuilder.Segment(0, SegmentType.PageInformation, 1, Jbig2StreamBuilder.PageInformation(24, 16)),
-            Jbig2StreamBuilder.Segment(1, SegmentType.SymbolDictionary, 1,
-                Jbig2SymbolBuilder.SymbolDictionarySegment(Alphabet())),
-            Jbig2StreamBuilder.Segment(2, SegmentType.ImmediateTextRegion, 1,
-                Jbig2SymbolBuilder.TextRegionSegment(24, 16, Alphabet(), placements, declaredInstances: declared),
-                referredTo: [1]));
 
     /// <summary>Codecs #115: 2 declared mid-strip, 3 declared across a strip boundary (strip 1 holds three).</summary>
     [Theory]
@@ -139,10 +133,35 @@ public sealed class Jbig2TextRegionTests
     [InlineData(4)]
     public void MoreInstancesCodedThanDeclared_StopsAtTheDeclaredCount(int declared)
     {
-        var all = OverrunPlacements();
-        var overrun = Jbig2Decoder.Decode(OverrunStream(all, declared), 24, 16);
-        var exact = Jbig2Decoder.Decode(OverrunStream(all[..declared], null), 24, 16);
+        var (overrunSegments, exactSegments) = OverrunStreams(declared);
+        var overrun = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(overrunSegments), 24, 16);
+        var exact = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(exactSegments), 24, 16);
         overrun.Bits.ToArray().ShouldBe(exact.Bits.ToArray());
+    }
+
+    /// <summary>
+    /// Codecs #115, the other direction: a region declaring MORE instances than it codes. The decoder reads on into
+    /// the MQ decoder's 0xFF-padded tail (T.88 E.3.4), so what follows the coded instances is whatever that tail
+    /// decodes to. This pins the current behaviour, not a refusal: the five coded instances are placed exactly as
+    /// in the exact stream (the region is composited with OR, so later instances can only add black), and the call
+    /// either returns or fails with <see cref="InvalidDataException"/>, never anything else.
+    /// </summary>
+    [Theory]
+    [InlineData(6)]
+    [InlineData(9)]
+    public void FewerInstancesCodedThanDeclared_DecodesFromThePaddedTail(int declared)
+    {
+        var (overrunSegments, exactSegments) = OverrunStreams(declared);
+        var exact = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(exactSegments), 24, 16).Bits.ToArray();
+
+        Jbig2Image? decoded = null;
+        try { decoded = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(overrunSegments), 24, 16); }
+        catch (InvalidDataException) { /* the tail decoded to an invalid value: allowed */ }
+
+        if (decoded is null) return;
+        var bits = decoded.Bits.ToArray();
+        for (var i = 0; i < exact.Length; i++)
+            if (exact[i] == 1) bits[i].ShouldBe((byte)1, $"coded instance pixel ({i % 24},{i / 24})");
     }
 
     /// <summary>

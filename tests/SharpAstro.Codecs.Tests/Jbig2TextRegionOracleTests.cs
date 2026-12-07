@@ -83,12 +83,12 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
     /// (Jbig2TextRegionTests covers that). Finishing the strip would need a bound on a strip that
     /// never ends, which a never-dry MQ decoder makes real, so the exact stop is kept.
     /// </summary>
-    [Theory]
-    [InlineData(3)]
-    public void MoreInstancesCodedThanDeclared_AgreesWithJbig2dec(int declared)
+    [Fact]
+    public void MoreInstancesCodedThanDeclared_AgreesWithJbig2dec()
     {
         Jbig2Oracle.RequireOrSkip();
 
+        const int declared = 3;
         var (all, exact) = Jbig2TextRegionTests.OverrunStreams(declared);
         var file = Jbig2StreamBuilder.SequentialFile([.. all, Jbig2StreamBuilder.Segment(9, SegmentType.EndOfPage, 1, [])]);
         var expected = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(exact), 24, 16);
@@ -103,12 +103,13 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
     /// Codecs #115 audit: a symbol dictionary whose header disagrees with its coded data. jbig2dec does
     /// NOT recover the right picture from either (measured: a blank page for new-symbol overrun, wrong
     /// glyphs for an exported-count mismatch), so tolerating them would hand out wrong pixels. Both stay
-    /// refused here; this pins that jbig2dec's answer is not the correct picture.
+    /// refused here. jbig2dec's answer is written to the test output, not asserted: the test pins our
+    /// refusal, and a newer jbig2dec must not be able to turn it red or green.
     /// </summary>
     [Theory]
     [InlineData("newOverrun")]
     [InlineData("exportMismatch")]
-    public void SymbolDictionaryCountMismatch_Jbig2decGivesWrongPixels_WeRefuse(string kind)
+    public void SymbolDictionaryCountMismatch_WeRefuse(string kind)
     {
         Jbig2Oracle.RequireOrSkip();
 
@@ -127,9 +128,14 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
 
         Should.Throw<InvalidDataException>(() => Jbig2Decoder.DecodeFile(bad));
 
-        byte[]? theirs = null;
-        try { theirs = Jbig2Oracle.Decode(bad).Bits.ToArray(); } catch (InvalidOperationException) { /* refused: fine */ }
-        if (theirs is not null) theirs.ShouldNotBe(good);
+        string theirs;
+        try
+        {
+            var bits = Jbig2Oracle.Decode(bad).Bits;
+            theirs = bits.SequenceEqual(good) ? "the correct picture" : "a different picture";
+        }
+        catch (InvalidOperationException e) { theirs = "a refusal: " + e.Message; }
+        _out.WriteLine($"{kind}: jbig2dec gives {theirs}");
     }
 
     private static void ShouldMatch(ReadOnlySpan<byte> actual, Jbig2Bitmap expected, string what)
