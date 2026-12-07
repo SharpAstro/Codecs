@@ -89,8 +89,9 @@ internal static class TextRegionDecoder
 
     /// <summary>
     /// Decodes a text region into a fresh bitmap (T.88 §6.4.5). Decoding stops once
-    /// SBNUMINSTANCES instances are placed: a region that codes more than it declared is
-    /// tolerated, as jbig2dec and pdfium do (Codecs #115), and the extra data is ignored.
+    /// SBNUMINSTANCES instances are placed: a region that codes more than it declared
+    /// stops at the declared count and its extra data is ignored (Codecs #115). jbig2dec
+    /// agrees when the count ends at a strip boundary; mid-strip it finishes the strip.
     /// </summary>
     /// <param name="mq">The arithmetic decoder, positioned at the region's coded data.</param>
     /// <param name="p">The region parameters, read from the segment header.</param>
