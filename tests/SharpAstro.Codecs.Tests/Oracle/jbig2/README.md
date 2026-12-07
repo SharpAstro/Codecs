@@ -75,6 +75,15 @@ expected raster is jbig2dec's, and committing it is the same licence call as
 committing jbig2enc's output — a decoded image is data, not a derivative of the
 decoder. Nothing needs installing to run those tests.
 
+### The Internet Archive scan mask
+
+`ia-addresssettingfo01miss-p12-smask.jb2` is not generated. It is the 448-byte embedded (no globals) `/SMask`
+stream of the last page of IA_addresssettingfo01miss (Internet Archive, 1861, public domain; 2461x4042,
+`/Decode [1 0]`), copied from Codecs #115. Its text region codes more instances than its SBNUMINSTANCES declares,
+which jbig2dec and pdfium tolerate by stopping at the declared count. The `.pbm` is `jbig2dec -e -t pbm`'s raster
+(jbig2dec printed no warning at its default verbosity here); `Jbig2ScanMaskFixtureTests` compares byte for byte,
+and live with jbig2dec when it is installed. Its text region declares 2 instances and refers to a one-symbol dictionary, whose IDs are zero bits wide; reading one bit gave a 12-pixel disagreement with jbig2dec.
+
 ## Regenerating the committed fixtures
 
 Only needed when changing the test pattern or refreshing against a newer
