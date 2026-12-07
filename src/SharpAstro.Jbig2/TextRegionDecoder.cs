@@ -85,7 +85,9 @@ internal static class TextRegionDecoder
     }
 
     /// <summary>
-    /// Decodes a text region into a fresh bitmap (T.88 §6.4.5).
+    /// Decodes a text region into a fresh bitmap (T.88 §6.4.5). Decoding stops once
+    /// SBNUMINSTANCES instances are placed: a region that codes more than it declared is
+    /// tolerated, as jbig2dec and pdfium do (Codecs #115), and the extra data is ignored.
     /// </summary>
     /// <param name="mq">The arithmetic decoder, positioned at the region's coded data.</param>
     /// <param name="p">The region parameters, read from the segment header.</param>
@@ -129,9 +131,6 @@ internal static class TextRegionDecoder
 
             while (true)
             {
-                if (instances >= p.Instances)
-                    throw new InvalidDataException("JBIG2: text region codes more symbol instances than it declared.");
-
                 // With one strip there is no room for a within-strip offset, so
                 // T.88 skips coding it entirely rather than coding a zero.
                 var curt = p.Strips == 1 ? 0 : Require(fields.It.Decode(ref mq), "IAIT");
@@ -152,6 +151,12 @@ internal static class TextRegionDecoder
 
                 curs = PlaceSymbol(region, symbol, p, curs, t);
                 instances++;
+
+                // Codecs #115: a region may code more instances than SBNUMINSTANCES
+                // declares (an Internet Archive scan's mask does). jbig2dec and pdfium
+                // stop at the declared count and keep the region built so far; so do we.
+                // A region whose data runs out BEFORE the count still fails (Require/Id).
+                if (instances >= p.Instances) return region;
 
                 // OOB on IADS is how a strip says it has no more symbols.
                 var ids = fields.Ds.Decode(ref mq);

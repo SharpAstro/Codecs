@@ -77,6 +77,23 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
         ShouldMatch(Jbig2Oracle.Decode(file).Bits, expected, $"SBDSOFFSET {dsOffset}");
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void MoreInstancesCodedThanDeclared_AgreesWithJbig2dec(int declared)
+    {
+        Jbig2Oracle.RequireOrSkip();
+
+        var (all, exact) = Jbig2TextRegionTests.OverrunStreams(declared);
+        var file = Jbig2StreamBuilder.SequentialFile([.. all, Jbig2StreamBuilder.Segment(9, SegmentType.EndOfPage, 1, [])]);
+        var expected = Jbig2Decoder.Decode(Jbig2StreamBuilder.Stream(exact), 24, 16);
+        var expectedBitmap = new Jbig2Bitmap(24, 16, 0);
+        expected.Bits.CopyTo(expectedBitmap.Data);
+
+        ShouldMatch(Jbig2Oracle.Decode(file).Bits, expectedBitmap, $"declared {declared}");
+        ShouldMatch(Jbig2Decoder.DecodeFile(file).Bits, expectedBitmap, "our own decode");
+    }
+
     private static void ShouldMatch(ReadOnlySpan<byte> actual, Jbig2Bitmap expected, string what)
     {
         if (actual.SequenceEqual(expected.Data)) return;

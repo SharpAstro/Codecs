@@ -248,7 +248,8 @@ internal static class Jbig2SymbolBuilder
         byte defaultPixel = 0,
         int x = 0,
         int y = 0,
-        CombinationOperator external = CombinationOperator.Or)
+        CombinationOperator external = CombinationOperator.Or,
+        int? declaredInstances = null)
     {
         var strips = 1 << logStrips;
         var refine = placements.Any(p => p.Refined is not null);
@@ -352,7 +353,8 @@ internal static class Jbig2SymbolBuilder
         // §7.4.4.1.2: SBRAT is present only when SBREFINE is set and SBRTEMPLATE is 0.
         if (refine) foreach (var v in refinementAt) body.Add((byte)v);
 
-        WriteUInt32(body, (uint)placements.Length);
+        // declaredInstances lets a test write a SBNUMINSTANCES that disagrees with what is coded.
+        WriteUInt32(body, (uint)(declaredInstances ?? placements.Length));
         body.AddRange(mq.Flush());
         return [.. body];
     }
