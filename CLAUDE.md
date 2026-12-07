@@ -512,8 +512,11 @@ The deliberate *non*-refusal is worth knowing too: an MMR region that also sets 
 this decoder would otherwise get **wrong**, not for cosmetic flag violations.
 
 A text region that codes **more instances than its SBNUMINSTANCES** is not a refusal either: it stops at the declared
-count and keeps the region, as jbig2dec and pdfium do (Codecs #115; an Internet Archive scan's mask is the committed
-witness, `Jbig2ScanMaskFixtureTests`). Running out of data before the count still throws. That fixture also pinned the symbol ID width: a one-symbol dictionary is **zero** bits per ID (ceil(log2(1))), not one.
+count and keeps the region (Codecs #115; jbig2dec agrees at a strip boundary, mid-strip it finishes the strip). Synthetic
+streams cover it. A region whose data runs out before the count is decoded from the 0xFF-padded tail, as before, and fails
+only if that yields an invalid value. The Internet Archive scan mask (`Jbig2ScanMaskFixtureTests`) is NOT a witness for this:
+it places exactly its 2 declared instances. It is the witness for the symbol ID width: a one-symbol dictionary is **zero**
+bits per ID (ceil(log2(1))), not one.
 
 ### Resource limits — `Jbig2Limits` and the threaded pixel budget
 

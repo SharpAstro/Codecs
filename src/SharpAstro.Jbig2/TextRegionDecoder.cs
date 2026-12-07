@@ -156,9 +156,10 @@ internal static class TextRegionDecoder
                 instances++;
 
                 // Codecs #115: a region may code more instances than SBNUMINSTANCES
-                // declares (an Internet Archive scan's mask does). jbig2dec and pdfium
-                // stop at the declared count and keep the region built so far; so do we.
-                // A region whose data runs out BEFORE the count still fails (Require/Id).
+                // declares. Stop at the declared count and keep the region built so far
+                // (jbig2dec agrees at a strip boundary). A region whose data runs out
+                // BEFORE the count is decoded from the 0xFF-padded tail, as before, and
+                // fails only if that yields an invalid value.
                 if (instances >= p.Instances) return region;
 
                 // OOB on IADS is how a strip says it has no more symbols.

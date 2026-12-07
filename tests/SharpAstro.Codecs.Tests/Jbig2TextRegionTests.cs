@@ -145,6 +145,19 @@ public sealed class Jbig2TextRegionTests
         overrun.Bits.ToArray().ShouldBe(exact.Bits.ToArray());
     }
 
+    /// <summary>
+    /// Codecs #115: a one-symbol dictionary's IDs are zero bits. The builder takes its code length from this
+    /// same function, so no round trip can see it; the pin and the Internet Archive scan mask do.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    [InlineData(3, 2)]
+    [InlineData(4, 2)]
+    [InlineData(5, 3)]
+    public void SymbolCodeLength_IsCeilLog2(int symbols, int bits) =>
+        TextRegionDecoder.SymbolCodeLength(symbols).ShouldBe(bits);
+
     [Fact]
     public void TextRegion_WithNoSymbolDictionary_Fails()
     {
