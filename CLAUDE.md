@@ -511,6 +511,10 @@ The deliberate *non*-refusal is worth knowing too: an MMR region that also sets 
 §7.4.6.2 but still decodes to the right pixels, so it is tolerated. Loud failure is for streams
 this decoder would otherwise get **wrong**, not for cosmetic flag violations.
 
+A text region that codes **more instances than its SBNUMINSTANCES** is not a refusal either: it stops at the declared
+count and keeps the region, as jbig2dec and pdfium do (Codecs #115; an Internet Archive scan's mask is the committed
+witness, `Jbig2ScanMaskFixtureTests`). Running out of data before the count still throws. That fixture also pinned the symbol ID width: a one-symbol dictionary is **zero** bits per ID (ceil(log2(1))), not one.
+
 ### Resource limits — `Jbig2Limits` and the threaded pixel budget
 
 Every number this codec reads is attacker-chosen (PDF's `/JBIG2Decode` carries whatever the

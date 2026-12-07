@@ -16,6 +16,12 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 ## 3.44
 
+**`SharpAstro.Jbig2`: a text region that codes more instances than it declares stops at the declared count.** As jbig2dec and
+pdfium do, the region built so far is returned instead of throwing `InvalidDataException`; running out of data before the count
+still fails. The other "more than declared" refusals were audited against jbig2dec and changed only where it tolerates the same
+overrun. An Internet Archive scan's 448-byte `/SMask` (IA_addresssettingfo01miss, public domain) is committed with jbig2dec's
+raster and compared byte for byte (Codecs #115). That comparison found a second bug: a one-symbol dictionary coded its symbol IDs with one bit instead of zero (ceil(log2(1)) = 0, as jbig2dec and pdfium read it), which desynchronised every later number of such a text region. A run-number patch of 3.44.
+
 **`SharpAstro.Jpeg2000`: the RLCP, RPCL, PCRL and CPRL progression orders; Internet Archive scans decode.** Tier-2 now reads
 packets in all five T.800 orders (LRCP, RLCP, RPCL, PCRL, CPRL) as real loop nestings, for the envelope already supported (one
 tile, one tile-part, maximal precincts). Internet Archive PDFs store their page scans as RLCP 9/7 JP2 files, which were refused

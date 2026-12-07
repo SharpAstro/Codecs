@@ -74,14 +74,17 @@ internal static class TextRegionDecoder
 
     /// <summary>
     /// The number of bits a symbol ID occupies (T.88 §6.4.5): just enough to
-    /// count the dictionary, and never zero — a one-symbol dictionary still codes
-    /// one bit per instance.
+    /// count the dictionary. A one-symbol dictionary is ZERO bits, so its ID codes nothing
+    /// (ceil(log2(1)) = 0, as jbig2dec and pdfium read it): an Internet Archive scan mask
+    /// codes its text regions that way, and reading one bit instead desynchronised every
+    /// later number (Codecs #115). The Huffman variants, which are refused, are the ones
+    /// that need at least one bit.
     /// </summary>
     public static int SymbolCodeLength(int symbolCount)
     {
         var bits = 0;
         while (1 << bits < symbolCount) bits++;
-        return Math.Max(bits, 1);
+        return bits;
     }
 
     /// <summary>
