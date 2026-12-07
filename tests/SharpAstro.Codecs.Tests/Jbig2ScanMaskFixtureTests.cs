@@ -5,9 +5,11 @@ namespace SharpAstro.Codecs.Tests;
 
 /// <summary>
 /// The 448-byte JBIG2 /SMask of an Internet Archive scan (Codecs #115): a symbol dictionary and a text
-/// region that codes more instances than its SBNUMINSTANCES declares. jbig2dec and pdfium stop at the
-/// declared count and keep the region; so must we. Embedded stream, no globals, /Decode [1 0] is the PDF
-/// layer's, so the bits here are T.88's (1 = black).
+/// region over a ONE-symbol dictionary, whose symbol IDs are zero bits wide (reading one bit desynchronised
+/// the region and failed with "more symbol instances than declared"). This is the witness for that ID width,
+/// not for the overrun tolerance (the mask places exactly its 2 declared instances; synthetic streams in
+/// Jbig2TextRegionTests cover that). Embedded stream, no globals, /Decode [1 0] is the PDF layer's, so the
+/// bits here are T.88's (1 = black).
 /// </summary>
 public sealed class Jbig2ScanMaskFixtureTests(ITestOutputHelper output)
 {

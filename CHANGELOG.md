@@ -16,11 +16,17 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 ## 3.44
 
-**`SharpAstro.Jbig2`: a text region that codes more instances than it declares stops at the declared count.** As jbig2dec and
-pdfium do, the region built so far is returned instead of throwing `InvalidDataException`; running out of data before the count
-still fails. The other "more than declared" refusals were audited against jbig2dec and changed only where it tolerates the same
-overrun. An Internet Archive scan's 448-byte `/SMask` (IA_addresssettingfo01miss, public domain) is committed with jbig2dec's
-raster and compared byte for byte (Codecs #115). That comparison found a second bug: a one-symbol dictionary coded its symbol IDs with one bit instead of zero (ceil(log2(1)) = 0, as jbig2dec and pdfium read it), which desynchronised every later number of such a text region. A run-number patch of 3.44.
+**`SharpAstro.Jbig2`: a one-symbol dictionary's symbol IDs are zero bits wide, which makes an Internet Archive scan mask decode.**
+A text region over a one-symbol dictionary coded its symbol IDs with one bit instead of zero (ceil(log2(1)) = 0, as jbig2dec
+and pdfium read it), which desynchronised every later number of the region and surfaced as "more symbol instances than it
+declared" (Codecs #115). The scan's 448-byte `/SMask` (IA_addresssettingfo01miss, public domain) is committed with jbig2dec's
+raster and compared byte for byte.
+
+Also, a text region that codes more instances than it declares stops at the declared count and returns the region built so
+far instead of throwing `InvalidDataException` (jbig2dec agrees at a strip boundary; mid-strip it finishes the strip). That is
+covered by synthetic streams, not by the scan mask. A region whose data runs out before the count is decoded from the
+0xFF-padded tail, as before, and fails only if that yields an invalid value. The other "more than declared" refusals were
+audited against jbig2dec and changed only where it tolerates the same overrun. A run-number patch of 3.44.
 
 **`SharpAstro.Jpeg2000`: the RLCP, RPCL, PCRL and CPRL progression orders; Internet Archive scans decode.** Tier-2 now reads
 packets in all five T.800 orders (LRCP, RLCP, RPCL, PCRL, CPRL) as real loop nestings, for the envelope already supported (one

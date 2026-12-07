@@ -89,7 +89,7 @@ fi
 
 # ia-addresssettingfo01miss-p12-smask.{jb2,pbm} is NOT generated: the .jb2 is the 448-byte embedded /SMask
 # stream of a real PDF (Internet Archive scan, 1861, public domain), copied from Codecs issue #115. Its text region
-# codes more instances than it declares. Only the expected raster is refreshed, with jbig2dec in embedded mode:
+# is over a one-symbol dictionary (zero-bit symbol IDs). Only the expected raster is refreshed, with jbig2dec in embedded mode:
 if command -v jbig2dec > /dev/null; then
     jbig2dec -e -t pbm -o "$out/ia-addresssettingfo01miss-p12-smask.pbm" "$out/ia-addresssettingfo01miss-p12-smask.jb2"
 fi
