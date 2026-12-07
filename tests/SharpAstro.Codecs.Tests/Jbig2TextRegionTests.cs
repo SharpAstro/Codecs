@@ -101,6 +101,57 @@ public sealed class Jbig2TextRegionTests
         image.Bits.ToArray().ShouldBe(expected.Data);
     }
 
+    /// <summary>One strip of three, and two strips of two: where the declared count can cut.</summary>
+    private static Jbig2SymbolBuilder.Placement[] OverrunPlacements() =>
+    [
+        new(0, 0, 0), new(1, 6, 0), new(2, 12, 0),
+        new(1, 0, 8), new(0, 6, 8),
+    ];
+
+    /// <summary>Segments of the over-declared region, and of the stream coding only the first N.</summary>
+    internal static (byte[][] Overrun, byte[][] Exact) OverrunStreams(int declared)
+    {
+        byte[][] Segs(Jbig2SymbolBuilder.Placement[] pl, int? d) =>
+        [
+            Jbig2StreamBuilder.Segment(0, SegmentType.PageInformation, 1, Jbig2StreamBuilder.PageInformation(24, 16)),
+            Jbig2StreamBuilder.Segment(1, SegmentType.SymbolDictionary, 1,
+                Jbig2SymbolBuilder.SymbolDictionarySegment(Alphabet())),
+            Jbig2StreamBuilder.Segment(2, SegmentType.ImmediateTextRegion, 1,
+                Jbig2SymbolBuilder.TextRegionSegment(24, 16, Alphabet(), pl, declaredInstances: d), referredTo: [1]),
+        ];
+        var all = OverrunPlacements();
+        return (Segs(all, declared), Segs(all[..declared], null));
+    }
+
+    private static byte[] OverrunStream(Jbig2SymbolBuilder.Placement[] placements, int? declared) =>
+        Jbig2StreamBuilder.Stream(
+            Jbig2StreamBuilder.Segment(0, SegmentType.PageInformation, 1, Jbig2StreamBuilder.PageInformation(24, 16)),
+            Jbig2StreamBuilder.Segment(1, SegmentType.SymbolDictionary, 1,
+                Jbig2SymbolBuilder.SymbolDictionarySegment(Alphabet())),
+            Jbig2StreamBuilder.Segment(2, SegmentType.ImmediateTextRegion, 1,
+                Jbig2SymbolBuilder.TextRegionSegment(24, 16, Alphabet(), placements, declaredInstances: declared),
+                referredTo: [1]));
+
+    /// <summary>Codecs #115: 2 declared mid-strip, 3 declared across a strip boundary (strip 1 holds three).</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void MoreInstancesCodedThanDeclared_StopsAtTheDeclaredCount(int declared)
+    {
+        var all = OverrunPlacements();
+        var overrun = Jbig2Decoder.Decode(OverrunStream(all, declared), 24, 16);
+        var exact = Jbig2Decoder.Decode(OverrunStream(all[..declared], null), 24, 16);
+        overrun.Bits.ToArray().ShouldBe(exact.Bits.ToArray());
+    }
+
+    [Fact]
+    public void FewerInstancesCodedThanDeclared_StillFails()
+    {
+        var all = OverrunPlacements();
+        Should.Throw<InvalidDataException>(() => Jbig2Decoder.Decode(OverrunStream(all, all.Length + 6), 24, 16));
+    }
+
     [Fact]
     public void TextRegion_WithNoSymbolDictionary_Fails()
     {
