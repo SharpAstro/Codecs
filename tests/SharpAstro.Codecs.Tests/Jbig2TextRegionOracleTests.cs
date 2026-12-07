@@ -77,8 +77,13 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
         ShouldMatch(Jbig2Oracle.Decode(file).Bits, expected, $"SBDSOFFSET {dsOffset}");
     }
 
+    /// <summary>
+    /// Only the strip-boundary cut is compared. Cut MID-strip (declared 2 of a strip of 3) jbig2dec
+    /// finishes the strip it is in and draws the third instance; we stop at the declared count
+    /// (Jbig2TextRegionTests covers that). Finishing the strip would need a bound on a strip that
+    /// never ends, which a never-dry MQ decoder makes real, so the exact stop is kept.
+    /// </summary>
     [Theory]
-    [InlineData(2)]
     [InlineData(3)]
     public void MoreInstancesCodedThanDeclared_AgreesWithJbig2dec(int declared)
     {
@@ -92,6 +97,39 @@ public sealed class Jbig2TextRegionOracleTests(ITestOutputHelper output)
 
         ShouldMatch(Jbig2Oracle.Decode(file).Bits, expectedBitmap, $"declared {declared}");
         ShouldMatch(Jbig2Decoder.DecodeFile(file).Bits, expectedBitmap, "our own decode");
+    }
+
+    /// <summary>
+    /// Codecs #115 audit: a symbol dictionary whose header disagrees with its coded data. jbig2dec does
+    /// NOT recover the right picture from either (measured: a blank page for new-symbol overrun, wrong
+    /// glyphs for an exported-count mismatch), so tolerating them would hand out wrong pixels. Both stay
+    /// refused here; this pins that jbig2dec's answer is not the correct picture.
+    /// </summary>
+    [Theory]
+    [InlineData("newOverrun")]
+    [InlineData("exportMismatch")]
+    public void SymbolDictionaryCountMismatch_Jbig2decGivesWrongPixels_WeRefuse(string kind)
+    {
+        Jbig2Oracle.RequireOrSkip();
+
+        var alphabet = Jbig2TextRegionTests.Alphabet();
+        byte[] File(byte[] dictionary) => Jbig2StreamBuilder.SequentialFile(
+            Jbig2StreamBuilder.Segment(0, SegmentType.PageInformation, 1, Jbig2StreamBuilder.PageInformation(24, 16)),
+            Jbig2StreamBuilder.Segment(1, SegmentType.SymbolDictionary, 1, dictionary),
+            Jbig2StreamBuilder.Segment(2, SegmentType.ImmediateTextRegion, 1,
+                Jbig2SymbolBuilder.TextRegionSegment(24, 16, alphabet, [new(0, 0, 0), new(1, 6, 0)]), referredTo: [1]),
+            Jbig2StreamBuilder.Segment(9, SegmentType.EndOfPage, 1, []));
+
+        var good = Jbig2Decoder.DecodeFile(File(Jbig2SymbolBuilder.SymbolDictionarySegment(alphabet))).Bits.ToArray();
+        var bad = File(kind == "newOverrun"
+            ? Jbig2SymbolBuilder.SymbolDictionarySegment(alphabet, declaredNew: 2, declaredExported: 2, exportRun: 2)
+            : Jbig2SymbolBuilder.SymbolDictionarySegment(alphabet, declaredExported: 2));
+
+        Should.Throw<InvalidDataException>(() => Jbig2Decoder.DecodeFile(bad));
+
+        byte[]? theirs = null;
+        try { theirs = Jbig2Oracle.Decode(bad).Bits.ToArray(); } catch (InvalidOperationException) { /* refused: fine */ }
+        if (theirs is not null) theirs.ShouldNotBe(good);
     }
 
     private static void ShouldMatch(ReadOnlySpan<byte> actual, Jbig2Bitmap expected, string what)

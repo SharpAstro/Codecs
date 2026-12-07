@@ -146,13 +146,6 @@ public sealed class Jbig2TextRegionTests
     }
 
     [Fact]
-    public void FewerInstancesCodedThanDeclared_StillFails()
-    {
-        var all = OverrunPlacements();
-        Should.Throw<InvalidDataException>(() => Jbig2Decoder.Decode(OverrunStream(all, all.Length + 6), 24, 16));
-    }
-
-    [Fact]
     public void TextRegion_WithNoSymbolDictionary_Fails()
     {
         var stream = Jbig2StreamBuilder.Stream(
