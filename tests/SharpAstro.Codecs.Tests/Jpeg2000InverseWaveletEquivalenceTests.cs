@@ -76,6 +76,54 @@ public class Jpeg2000InverseWaveletEquivalenceTests
         }
     }
 
+    /// <summary>
+    /// The vector round/shift/clamp equals the scalar one on every kind of sample: ties both ways (the
+    /// even rule is the point), values either side of both rails, enormous values, infinities and NaN,
+    /// at counts that leave a block tail, into any one of the interleaved slots.
+    /// </summary>
+    [Theory]
+    [InlineData(8, 1)]
+    [InlineData(8, 3)]
+    [InlineData(12, 3)]
+    [InlineData(16, 4)]
+    public void TheVectorConversionOfAComponent_EqualsTheScalarOne(int bitDepth, int components)
+    {
+        var shift = 1 << (bitDepth - 1);
+        var maximum = (1 << bitDepth) - 1;
+        var random = new Random(bitDepth * 10 + components);
+
+        foreach (var count in new[] { 0, 1, 5, 255, 256, 257, 511, 1000, 4099 })
+        {
+            var real = new float[count];
+            for (var i = 0; i < count; i++)
+            {
+                real[i] = (i % 11) switch
+                {
+                    0 => (float)(random.Next(-3 * shift, 3 * shift)) + 0.5f,
+                    1 => (float)(random.Next(-3 * shift, 3 * shift)) - 0.5f,
+                    2 => float.NaN,
+                    3 => float.PositiveInfinity,
+                    4 => float.NegativeInfinity,
+                    5 => (random.NextSingle() - 0.5f) * 1e30f,
+                    6 => -shift - 0.5f,
+                    7 => maximum - shift + 0.5f,
+                    _ => (random.NextSingle() - 0.5f) * 4f * shift,
+                };
+            }
+
+            for (var component = 0; component < components; component++)
+            {
+                var expected = new ushort[count * components];
+                var actual = new ushort[count * components];
+                Jpeg2000Decoder.ConvertRealScalar(real, expected, component, components, shift, maximum);
+                Jpeg2000Decoder.ConvertReal(real, actual, component, components, shift, maximum);
+
+                actual.AsSpan().SequenceEqual(expected).ShouldBeTrue(
+                    $"{bitDepth}-bit, {components} components, count {count}, component {component}");
+            }
+        }
+    }
+
     public static TheoryData<string> Fixtures()
     {
         var data = new TheoryData<string>();

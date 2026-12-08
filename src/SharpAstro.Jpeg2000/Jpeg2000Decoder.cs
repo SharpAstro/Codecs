@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 
 namespace SharpAstro.Jpeg2000;
 
@@ -396,14 +397,63 @@ public static class Jpeg2000Decoder
             else
             {
                 var real = reals[c]!;
-                for (int i = 0, o = c; i < real.Length; i++, o += count)
-                {
-                    // Clamped as a float, so a value no int can hold still lands on a rail.
-                    output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
-                }
+                if (InverseWavelet.Level >= 4) ConvertReal(real, output, c, count, shift, maximum);
+                else ConvertRealScalar(real, output, c, count, shift, maximum);
             }
         }
 
         return new Jpeg2000Image(bounds.Width, bounds.Height, bitDepth, output, count);
+    }
+
+    /// <summary>The reference rounding, shift and clamp of one 9/7 component into its slots of the interleaved output.</summary>
+    internal static void ConvertRealScalar(float[] real, ushort[] output, int component, int components, int shift, int maximum)
+    {
+        for (int i = 0, o = component; i < real.Length; i++, o += components)
+        {
+            // Clamped as a float, so a value no int can hold still lands on a rail.
+            output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ConvertRealScalar"/> a block of samples at a time (cut 4): the round (to nearest, ties to
+    /// even, which is what <see cref="MathF.Round(float)"/> does), the shift and the clamp run over vectors
+    /// and the narrowed results are then dealt out to the component's slots, since there is no portable
+    /// interleaved store. The operations on each sample are the scalar form's, so the output is the same.
+    /// </summary>
+    internal static void ConvertReal(float[] real, ushort[] output, int component, int components, int shift, int maximum)
+    {
+        const int block = 256;
+        if (!Vector.IsHardwareAccelerated)
+        {
+            ConvertRealScalar(real, output, component, components, shift, maximum);
+            return;
+        }
+
+        Span<ushort> narrowed = stackalloc ushort[block];
+        var shiftVector = new Vector<float>(shift);
+        var lower = Vector<float>.Zero;
+        var upper = new Vector<float>(maximum);
+        var width = Vector<float>.Count;
+
+        var i = 0;
+        var o = component;
+        for (; i <= real.Length - block; i += block)
+        {
+            for (var k = 0; k < block; k += 2 * width)
+            {
+                var first = Vector.ConvertToUInt32(Clamp(new Vector<float>(real, i + k)));
+                var second = Vector.ConvertToUInt32(Clamp(new Vector<float>(real, i + k + width)));
+                Vector.Narrow(first, second).CopyTo(narrowed[k..]);
+            }
+
+            for (var k = 0; k < block; k++, o += components) output[o] = narrowed[k];
+        }
+
+        for (; i < real.Length; i++, o += components)
+            output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
+
+        Vector<float> Clamp(Vector<float> samples) =>
+            Vector.Max(Vector.Min(Vector.Round(samples, MidpointRounding.ToEven) + shiftVector, upper), lower);
     }
 }
