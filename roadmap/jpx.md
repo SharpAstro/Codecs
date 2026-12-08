@@ -413,3 +413,65 @@ only once 9/7, ICT and multiple layers are all in, and plan rung 2's end to incl
 - The full scan at reduce 0 is about 2.3x OpenJPEG here, and nearly all of what it allocates is large-object-heap (314.5 of 315.9 MB). Run-to-run noise is large (a 3-run sitting read the crop at reduce 1 as 14.8 ms against 4.1 here): compare only cases from one run.
 - LOH bytes come from the runtime GC AllocationTick events (large kind) through an in-process `EventListener`; its limits are in `Jpeg2000DecodeReport.LohListener`. Allocation is `GC.GetTotalAllocatedBytes(true)` deltas.
 - `Jpeg2000DecodeBenchmarks` (BenchmarkDotNet, 6 cases: image x reduce) needs `--inProcess --job short` while pilot worktrees exist. `.github/workflows/jpeg2000-bench.yml` runs the report on demand only and never fails on numbers.
+
+### Where the time goes (leg `profile-stages`)
+
+Measured 2026-12-08 on the same SE1, one sitting, `--jpeg2000-report --runs=5` (the machine was at about 40% from other processes, so the totals read differently from the baseline above: 74.8 ms at reduce 1 against 97.3 there, 359 against 322 at full. Read the shares, not the milliseconds). The stage times come from `Jpeg2000DecodeStats` through the internal `Jpeg2000Decoder.DecodeWithStats` (a `Stopwatch` timestamp per stage and component, one per code-block only for the tier-1 write-out; the public `Decode` passes no stats and pays nothing), printed under each report row. The report checks the instrumented output equals the plain decode's.
+
+| stage | full ms | share | reduce 1 ms | share | reduce 2 ms | share |
+|---|---|---|---|---|---|---|
+| header | 0.0 | 0% | 0.0 | 0% | 0.0 | 0% |
+| setup + band array allocation | 1.7 | 0% | 0.4 | 0% | 0.2 | 1% |
+| tier-2 (packet headers) | 0.1 | 0% | 0.1 | 0% | 0.1 | 0% |
+| tier-1 passes (MQ, pass logic) | 6.2 | 2% | 6.0 | 6% | 6.0 | 21% |
+| tier-1 write-out / dequantisation | 0.5 | 0% | 0.5 | 1% | 0.5 | 2% |
+| **inverse 9/7 DWT** (incl. its buffer allocation) | **300.4** | **84%** | **77.4** | **81%** | 18.1 | 64% |
+| inverse ICT | 8.8 | 2% | 1.6 | 2% | 0.6 | 2% |
+| convert (level shift, round, clamp, interleave to ushort) | 37.7 | 11% | 9.5 | 10% | 2.7 | 9% |
+| total (the stats runs' median) | 356.9 | | 95.5 | | 28.5 | |
+| OpenJPEG ("decode time", whole ms) | 131 | | 35 | | 13 | |
+| ours / OpenJPEG (the report row's median: 359.5, 74.8, 28.5) | 2.7x | | 2.1x | | 2.2x | |
+
+(The stats runs and the row's runs are separate sets, so their totals differ by a few ms; shares are within a column.)
+
+**Target.** 1.2x OpenJPEG at reduce 1 is 42 ms against OpenJPEG's 35, so reduce 1 has to lose about 44% from 74.8 ms, roughly 33 ms. The issue's figure for the gap was about 1.6x; this sitting reads 2.1x at reduce 1 and 2.7x at full, so noise is larger than a decision should lean on: re-measure in one sitting before and after each cut.
+
+**The scan is almost entirely wavelet.** It has only 136 code-blocks with passes (about 130 at reduce 2) and a small codestream, so tier-1 is 6 ms at every size and tier-2 is nothing. Nothing in tier-1 (MQ decoding, pass logic, `BlockState`, write-out) or tier-2 is worth a cut on this file: together at most 8% at reduce 1, 2% at full. They matter on the photo-like fixtures (about 90% of a lossless decode), not here.
+
+**Sampling profile.** `dotnet-trace collect --profile dotnet-sampled-thread-time --format Speedscope` (about 100 Hz; `cpu-sampling` is a Linux-only profile) over an 8 s single-thread loop of `Decode` at reduce 0 and 1, run through `Program --profile-jpeg2000 <reduce> [seconds]`. The traces are kept out of the repo. Inclusive share of the loop:
+
+| frame | reduce 0 | reduce 1 |
+|---|---|---|
+| `Jpeg2000Decoder.Decode` / `DecodeCodestream` | 99.6% | 99.7% |
+| `InverseWavelet.ReconstructIrreversible` | 80.4% | 77.2% |
+| `InverseWavelet.LiftIrreversible` (interleave + row filter + column filter) | 65.4% | 19.5% |
+| `InverseWavelet.Interleave` (clear + `Scatter` x4) | 25.5% | 21.0% |
+| `Buffer.ZeroMemoryInternal` (new large arrays, `Span.Clear`) | 6.3% | 6.4% |
+| `Scatter` (as its own frame) | 4.3% | |
+| `Filter97` (the row filter, as its own frame) | 3.2% | 3.3% |
+| `BlockDecoder.DecodePasses` | 3.1% | 7.9% |
+| `BlockDecoder.Decode` | 2.3% | 5.0% |
+| `InverseWavelet.Buffers` (allocating the planes) | 1.9% | |
+| `MagnitudeRefinementPass` / `BlockState.Reset` | | 3.2% / 2.3% |
+
+Limits, stated rather than hidden: the sampler puts 93-95% of leaf time on a synthetic `CPU_TIME` frame, because the hot loops are inlined and no managed frame is reported for them, so there is **no usable exclusive-time ranking by method**. The inclusive rows are the evidence: the wavelet is 77-80% of the loop at both sizes and the interleave a fifth to a quarter of it. `LiftIrreversible` reading 65% at full but 19.5% at reduce 1 beside an `Interleave` of 21% cannot both be true of one call tree; that is where the inliner put the frames and the sampling resolution (10 ms over a 75 ms decode), so the split of the DWT between row pass, column pass and interleave comes from the code and the stage numbers, not from this table.
+
+**The suspects, with numbers.**
+
+- *Whole-image float planes per component.* Confirmed, and they are the memory. At full: band arrays 114.5 MB, the DWT's result planes another 114.5 MB (plus the ping-pong partner, about a quarter more), the ushort output 57.3 MB. Largest single array 57.3 MB; 40 arrays are 85 KB or more. That is 316 MB allocated per decode, 314.5 MB of it large-object heap, which is why a decode pays 6% in `ZeroMemoryInternal`.
+- *Does reduce 1 touch full-size arrays?* No. Band arrays 28.6 MB, planes 28.6 MB, output 14.3 MB, largest array 14.3 MB, 31 arrays over 85 KB, 79.7 MB allocated: a quarter of full. The finest level's bands get no storage. Memory is not the reduce-1 problem; the DWT's arithmetic and passes over memory are.
+- *Per-block allocations in `BlockDecoder`.* None that matter: one `BlockState` serves the decode (flags, magnitude and lowest-plane arrays grow and are reused, `Gather` rents from the pool). `BlockState.Reset` is 2.3% of the reduce-1 loop, `DecodePasses` 3-8%.
+- *MQ decoder per-decision cost.* Not measurable here: tier-1 passes total 6 ms for 136 blocks. Not a cut for this scan; look at it against a photo-like fixture.
+- *Is the 9/7 vertical pass cache-hostile?* Probably, but the numbers cannot confirm it alone. `FilterColumns97` scales and then runs each of the four lifting steps as a separate sweep over every row, so a 40 MB plane is read and written five times per level. The horizontal pass is the other way round and is not vectorised at all: `Filter97` copies each row into scratch through a `Mirror` call per sample, scales by parity, runs four strided scalar lifts, and copies back. The first job of the next leg is to time the row and column passes apart (two timestamps in `LiftIrreversible`) before choosing between cuts 2 and 3.
+- *ICT and conversion as separate passes.* Yes: ICT 8.8 ms (2%) and convert 37.7 ms (11%) at full, each a full pass over three planes, the convert reading three float planes and writing one interleaved ushort array through a per-sample round, shift and clamp. Together 12-13%.
+
+**Ranked cuts, with the gain each could earn at reduce 1 (74.8 ms, to 42 ms).** Estimates from the shares above, none tried; the repo's rule stands (an isolated kernel over-predicts, the end-to-end number decides) and every cut must leave the output byte-identical.
+
+1. **Fuse the interleave into the row pass and drop the clear.** `Interleave` is 21-26% of the loop plus about 6% of zeroing: it clears the whole level, scatters four bands with a per-sample bounds test and a `Func<Subband,T[]>` delegate per band, and then the row filter copies each row again. Reading each row's low- and high-pass samples straight into the scratch line (mirrored at the ends), filtering and writing the row once removes the clear, the scatter and a copy of the plane per level. Expected 15-20 points of the 75 ms. The largest cut and the least risky: the arithmetic does not change.
+2. **Vectorise the row filter.** With the line held as separate low and high halves, the lifting steps become contiguous `Vector<float>` operations with a shifted load instead of strided scalar loops with a per-sample `Mirror`. Expected 10-20 points. Each sample's operation order must stay, or the floats change.
+3. **Fuse the vertical lifting steps.** One sweep over a cache-resident window of rows applying scale, delta, gamma, beta and alpha, instead of five sweeps over the plane. Expected 5-10 points; if the column pass is already near memory speed it buys little, hence the timing split first.
+4. **Fuse ICT, level shift, round, clamp and interleave into one pass over the final level.** Expected 5-8 points (12% is the ceiling).
+5. **Cut the allocation.** Reuse the band arrays and DWT buffers across components (one plane is dead before the next component needs one) and stop clearing arrays that are fully overwritten. Ceiling 6% (`ZeroMemoryInternal`) plus 1.9% (`Buffers`); at full it is also 314 MB of large-object heap per decode. Expected 3-6 points, more under memory pressure.
+6. **Nothing in tier-1 or tier-2 for this scan**: at most 8% at reduce 1 even if they were free.
+
+Cuts 1 to 3 together are worth 30-48 points against the 33 needed, so 1.2x at reduce 1 needs the interleave fusion and at least one filter cut, with cut 4 as margin. Full size has the same shape (84% wavelet, convert 11%), so the same cuts apply; at 2.7x it will not reach 1.2x on these alone.
