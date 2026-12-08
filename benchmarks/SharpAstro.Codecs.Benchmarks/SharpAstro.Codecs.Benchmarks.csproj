@@ -24,6 +24,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SharpAstro.Heif\SharpAstro.Heif.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Jpeg\SharpAstro.Jpeg.csproj" />
+    <ProjectReference Include="..\..\src\SharpAstro.Jpeg2000\SharpAstro.Jpeg2000.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Jxl\SharpAstro.Jxl.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Png\SharpAstro.Png.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Svg\SharpAstro.Svg.csproj" />
@@ -34,6 +35,9 @@
     <None Update="webp-inputs\*.webp" CopyToOutputDirectory="PreserveNewest" />
     <!-- Third-party inputs from fetch-webp-external.sh; git-ignored, so usually absent. -->
     <None Update="webp-inputs\external\*.webp" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Internet Archive scan and its crop (Codecs #114), linked from the test fixtures so they are not duplicated. -->
+    <None Include="..\..	ests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-large.jp2" Link="jpeg2000\ia-large.jp2" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..	ests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-crop512.jp2" Link="jpeg2000\ia-crop512.jp2" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
