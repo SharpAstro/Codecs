@@ -117,8 +117,16 @@ internal static class InverseWavelet
     /// lossy decode a quarter more memory than it had needed when every level got a fresh array.
     /// </summary>
     private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions) =>
-        (new T[tile.Resolutions[resolutions - 1].Bounds.Area],
-         new T[Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area)]);
+        (Allocate<T>(tile.Resolutions[resolutions - 1].Bounds.Area),
+         Allocate<T>(Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area)));
+
+    /// <summary>
+    /// A plane no one reads before writing (cut 5): each level writes every cell of its own area (the 9/7
+    /// rows write whole rows, the 5/3 interleave clears first), and only the area is ever read, so the
+    /// runtime need not zero the array first. At full size that is a memset of the whole plane.
+    /// </summary>
+    private static T[] Allocate<T>(long length) =>
+        Level >= 5 ? GC.AllocateUninitializedArray<T>(checked((int)length)) : new T[length];
 
     /// <summary>
     /// Where the LL band starts, chosen so that the levels, alternating, end in the full-size buffer:
