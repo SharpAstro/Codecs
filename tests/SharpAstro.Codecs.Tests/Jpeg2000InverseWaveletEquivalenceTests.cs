@@ -1,0 +1,84 @@
+using SharpAstro.Jpeg2000;
+using Shouldly;
+
+namespace SharpAstro.Codecs.Tests;
+
+/// <summary>
+/// The 9/7 inverse wavelet exists in more than one form: the reference (interleave a whole level,
+/// then filter in place, scalar) and the restructured forms that decode IA scans faster (Codecs #114).
+/// A machine runs one of them, so the fixtures alone cannot catch the other rotting. These drive
+/// both and demand identical floats, not a tolerance: every form does the same operations on every
+/// sample in the same order, which is what keeps the decoded bytes where they were.
+/// </summary>
+public class Jpeg2000InverseWaveletEquivalenceTests
+{
+    private static float[] Noise(int count, int seed)
+    {
+        var random = new Random(seed);
+        var values = new float[count];
+        for (var i = 0; i < count; i++) values[i] = (float)((random.NextDouble() - 0.5) * 4000.0);
+        return values;
+    }
+
+    /// <summary>
+    /// A row built from its band rows equals the interleaved row filtered, for every length from 0 to
+    /// 70 (through the lengths a mirror reflects more than once) at even and odd origins.
+    /// </summary>
+    [Fact]
+    public void ARowFromItsBandRows_EqualsTheInterleavedRowFiltered()
+    {
+        for (var i0 = 0; i0 < 10; i0++)
+        {
+            for (var length = 0; length <= 70; length++)
+            {
+                var i1 = i0 + length;
+                if (length == 1 && (i0 & 1) == 1) continue; // refused, not filtered
+
+                var low = Noise(length / 2 + 2, 1000 + i0 * 100 + length);
+                var high = Noise(length / 2 + 2, 5000 + i0 * 100 + length);
+
+                var expected = InverseWavelet.FilterRow97ReferenceForTests(low, high, i0, i1);
+                var actual = InverseWavelet.FilterRow97ForTests(low, high, i0, i1);
+
+                actual.Length.ShouldBe(expected.Length);
+                for (var i = 0; i < expected.Length; i++)
+                    BitConverter.SingleToInt32Bits(actual[i]).ShouldBe(
+                        BitConverter.SingleToInt32Bits(expected[i]), $"origin {i0}, length {length}, sample {i}");
+            }
+        }
+    }
+
+    public static TheoryData<string> Fixtures()
+    {
+        var data = new TheoryData<string>();
+        var directory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-lossy");
+        foreach (var path in Directory.GetFiles(directory, "*.j2k").Concat(Directory.GetFiles(directory, "*.jp2")).OrderBy(p => p))
+            data.Add(Path.GetFileName(path));
+
+        return data;
+    }
+
+    /// <summary>
+    /// Whole decodes of every lossy fixture (9/7 and the 5/3 ones, which must not care), the Internet
+    /// Archive crop included, at every reduction, are sample-for-sample what the reference form gives.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Fixtures))]
+    public void EveryFormOfALevel_DecodesTheSameSamples_AsTheReference(string name)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-lossy", name));
+        for (var reduce = 0; reduce <= 2; reduce++)
+        {
+            Jpeg2000Image reference;
+            InverseWavelet.LevelOverride = 0;
+            try { reference = Jpeg2000Decoder.Decode(bytes, reduce); }
+            finally { InverseWavelet.LevelOverride = null; }
+
+            var current = Jpeg2000Decoder.Decode(bytes, reduce);
+
+            current.Width.ShouldBe(reference.Width);
+            current.Height.ShouldBe(reference.Height);
+            current.Samples.AsSpan().SequenceEqual(reference.Samples).ShouldBeTrue($"{name} at reduce {reduce}");
+        }
+    }
+}
