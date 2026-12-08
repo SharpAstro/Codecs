@@ -21,11 +21,14 @@ public class Jpeg2000InverseWaveletEquivalenceTests
     }
 
     /// <summary>
-    /// A row built from its band rows equals the interleaved row filtered, for every length from 0 to
-    /// 70 (through the lengths a mirror reflects more than once) at even and odd origins.
+    /// A row built from its band rows equals the interleaved row filtered, in the scalar form and the
+    /// vector one, for every length from 0 to 70 (through the lengths a mirror reflects more than once,
+    /// and the vector body, tail and zip) at even and odd origins.
     /// </summary>
-    [Fact]
-    public void ARowFromItsBandRows_EqualsTheInterleavedRowFiltered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARowFromItsBandRows_EqualsTheInterleavedRowFiltered(bool vector)
     {
         for (var i0 = 0; i0 < 10; i0++)
         {
@@ -38,12 +41,12 @@ public class Jpeg2000InverseWaveletEquivalenceTests
                 var high = Noise(length / 2 + 2, 5000 + i0 * 100 + length);
 
                 var expected = InverseWavelet.FilterRow97ReferenceForTests(low, high, i0, i1);
-                var actual = InverseWavelet.FilterRow97ForTests(low, high, i0, i1);
+                var actual = InverseWavelet.FilterRow97ForTests(low, high, i0, i1, vector);
 
                 actual.Length.ShouldBe(expected.Length);
                 for (var i = 0; i < expected.Length; i++)
                     BitConverter.SingleToInt32Bits(actual[i]).ShouldBe(
-                        BitConverter.SingleToInt32Bits(expected[i]), $"origin {i0}, length {length}, sample {i}");
+                        BitConverter.SingleToInt32Bits(expected[i]), $"origin {i0}, length {length}, sample {i}, vector {vector}");
             }
         }
     }

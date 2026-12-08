@@ -1,5 +1,9 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 
 namespace SharpAstro.Jpeg2000;
 
@@ -189,6 +193,7 @@ internal static class InverseWavelet
             }
         }
 
+        var vector = Level >= 2;
         var lowRowBounds = lowPassBounds;
         for (var y = 0; y < height; y++)
         {
@@ -207,11 +212,22 @@ internal static class InverseWavelet
                 high = hh!.Values; highBounds = hh.Bounds;
             }
 
-            FilterRow97(
-                samples.Slice(y * width, width), bounds.X0, bounds.X1,
-                low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
-                high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
-                extended);
+            if (vector)
+            {
+                FilterRowVector97(
+                    samples.Slice(y * width, width), bounds.X0, bounds.X1,
+                    low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
+                    high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
+                    extended);
+            }
+            else
+            {
+                FilterRow97(
+                    samples.Slice(y * width, width), bounds.X0, bounds.X1,
+                    low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
+                    high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
+                    extended);
+            }
         }
 
         FilterColumns97(samples, width, bounds.Y0, bounds.Y1);
@@ -282,6 +298,155 @@ internal static class InverseWavelet
         Lift97(x, firstOdd, Alpha);
 
         x.Slice(margin, length).CopyTo(destination);
+    }
+
+    /// <summary>
+    /// <see cref="FilterRow97"/> in vector form (cut 2). The row is held as two arrays, the even-index
+    /// samples (<c>E</c>) and the odd-index ones (<c>O</c>), each with the four-sample margin split into
+    /// two entries a side, so a lifting step is "every <c>E</c> less c times the two <c>O</c> beside it"
+    /// over contiguous floats, and the four steps run over whole vectors with unaligned loads. The row is
+    /// interleaved on the way out. Each sample still gets the same operations in the same order
+    /// (<c>x - c * (a + b)</c>, a multiply and a subtract, never a fused one), so the floats are the same.
+    /// </summary>
+    private static void FilterRowVector97(
+        Span<float> destination, int i0, int i1,
+        float[] low, int lowBase, int lowU0, float[] high, int highBase, int highU0, float[] scratch)
+    {
+        var length = i1 - i0;
+        if (length <= 0) return;
+
+        if (length == 1)
+        {
+            RefuseALoneHighPassSample(i0);
+            destination[0] = low[lowBase + (i0 >> 1) - lowU0];
+            return;
+        }
+
+        const int halfMargin = IrreversibleMargin / 2;
+        var origin = i0 - IrreversibleMargin;
+        var lowCount = ((i1 + 1) >> 1) - ((i0 + 1) >> 1);
+        var highCount = (i1 >> 1) - (i0 >> 1);
+        var evenCount = lowCount + 2 * halfMargin;
+        var oddCount = highCount + 2 * halfMargin;
+
+        var even = scratch.AsSpan(0, evenCount);
+        var odd = scratch.AsSpan(evenCount, oddCount);
+
+        var lowSource = low.AsSpan(lowBase);
+        var highSource = high.AsSpan(highBase);
+        Scale(lowSource.Slice(((i0 + 1) >> 1) - lowU0, lowCount), even.Slice(halfMargin, lowCount), K);
+        Scale(highSource.Slice((i0 >> 1) - highU0, highCount), odd.Slice(halfMargin, highCount), InverseK);
+
+        // The extension, mirrored from the row's own samples: four indices either side, two of each parity.
+        for (var j = 0; j < IrreversibleMargin; j++)
+        {
+            PutMirrored(even, odd, lowSource, lowU0, highSource, highU0, origin + j, origin, i0, i1);
+            PutMirrored(even, odd, lowSource, lowU0, highSource, highU0, i1 + j, origin, i0, i1);
+        }
+
+        // delta is 1 when the extended row starts on an odd index: then E[k] sits between O[k] and O[k + 1]
+        // (E[k] has the neighbours O[k + delta - 1] and O[k + delta]) and O[k] between E[k - delta] and
+        // E[k - delta + 1]. A step updates only what has both neighbours, as the scalar steps do.
+        var delta = (origin & 1) == 0 ? 0 : 1;
+        var evenEnd = Math.Min(evenCount, oddCount - delta);
+        var oddEnd = Math.Min(oddCount, evenCount - 1 + delta);
+
+        LiftHalf(even, odd, delta - 1, 1 - delta, evenEnd, Delta);
+        LiftHalf(odd, even, -delta, delta, oddEnd, Gamma);
+        LiftHalf(even, odd, delta - 1, 1 - delta, evenEnd, Beta);
+        LiftHalf(odd, even, -delta, delta, oddEnd, Alpha);
+
+        // Out: the row's first sample is E[2] when i0 is even, O[2] when it is odd.
+        var first = (i0 & 1) == 0 ? even : odd;
+        var second = (i0 & 1) == 0 ? odd : even;
+        Zip(first.Slice(halfMargin), second.Slice(halfMargin), destination, length >> 1);
+        if ((length & 1) != 0) destination[length - 1] = first[halfMargin + (length >> 1)];
+    }
+
+    /// <summary>Writes the scaled, mirrored sample for extended index <paramref name="index"/> to its place in E or O.</summary>
+    private static void PutMirrored(
+        Span<float> even, Span<float> odd, ReadOnlySpan<float> low, int lowU0, ReadOnlySpan<float> high, int highU0,
+        int index, int origin, int i0, int i1)
+    {
+        var mirrored = Mirror(index, i0, i1);
+        if ((index & 1) == 0)
+            even[(index >> 1) - ((origin + 1) >> 1)] = low[(mirrored >> 1) - lowU0] * K;
+        else
+            odd[(index >> 1) - (origin >> 1)] = high[(mirrored >> 1) - highU0] * InverseK;
+    }
+
+    /// <summary><c>destination[k] = source[k] * factor</c>: the one multiply the scalar scaling does.</summary>
+    private static void Scale(ReadOnlySpan<float> source, Span<float> destination, float factor)
+    {
+        ref var s = ref MemoryMarshal.GetReference(source);
+        ref var d = ref MemoryMarshal.GetReference(destination);
+        var k = 0;
+        var scale = new Vector<float>(factor);
+        for (; k <= source.Length - Vector<float>.Count; k += Vector<float>.Count)
+            (Vector.LoadUnsafe(ref s, (nuint)k) * scale).StoreUnsafe(ref d, (nuint)k);
+
+        for (; k < source.Length; k++) destination[k] = source[k] * factor;
+    }
+
+    /// <summary>
+    /// One lifting step over a half: <c>target[k] -= c * (source[k + first] + source[k + first + 1])</c> for
+    /// <c>k</c> from <paramref name="start"/> to <paramref name="end"/>. The caller keeps both neighbours inside the source.
+    /// </summary>
+    private static void LiftHalf(Span<float> target, ReadOnlySpan<float> source, int first, int start, int end, float c)
+    {
+        if (start >= end) return;
+        if (start + first < 0 || end + first >= source.Length || end > target.Length)
+            throw new InvalidOperationException("JPEG 2000: a lifting step reaches outside its row.");
+
+        ref var t = ref MemoryMarshal.GetReference(target);
+        ref var s = ref MemoryMarshal.GetReference(source);
+        var factor = new Vector<float>(c);
+        var k = start;
+        for (; k <= end - Vector<float>.Count; k += Vector<float>.Count)
+        {
+            var sum = Vector.LoadUnsafe(ref s, (nuint)(k + first)) + Vector.LoadUnsafe(ref s, (nuint)(k + first + 1));
+            (Vector.LoadUnsafe(ref t, (nuint)k) - factor * sum).StoreUnsafe(ref t, (nuint)k);
+        }
+
+        for (; k < end; k++) target[k] -= c * (source[k + first] + source[k + first + 1]);
+    }
+
+    /// <summary>output[2m] = first[m], output[2m + 1] = second[m] for m in [0, pairs).</summary>
+    private static void Zip(ReadOnlySpan<float> first, ReadOnlySpan<float> second, Span<float> output, int pairs)
+    {
+        if (pairs > first.Length || pairs > second.Length || 2 * pairs > output.Length)
+            throw new InvalidOperationException("JPEG 2000: a row interleave reaches outside its row.");
+
+        ref var a = ref MemoryMarshal.GetReference(first);
+        ref var b = ref MemoryMarshal.GetReference(second);
+        ref var o = ref MemoryMarshal.GetReference(output);
+        var m = 0;
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            for (; m <= pairs - 4; m += 4)
+            {
+                var va = Vector128.LoadUnsafe(ref a, (nuint)m);
+                var vb = Vector128.LoadUnsafe(ref b, (nuint)m);
+                AdvSimd.Arm64.ZipLow(va, vb).StoreUnsafe(ref o, (nuint)(2 * m));
+                AdvSimd.Arm64.ZipHigh(va, vb).StoreUnsafe(ref o, (nuint)(2 * m + 4));
+            }
+        }
+        else if (Sse.IsSupported)
+        {
+            for (; m <= pairs - 4; m += 4)
+            {
+                var va = Vector128.LoadUnsafe(ref a, (nuint)m);
+                var vb = Vector128.LoadUnsafe(ref b, (nuint)m);
+                Sse.UnpackLow(va, vb).StoreUnsafe(ref o, (nuint)(2 * m));
+                Sse.UnpackHigh(va, vb).StoreUnsafe(ref o, (nuint)(2 * m + 4));
+            }
+        }
+
+        for (; m < pairs; m++)
+        {
+            output[2 * m] = first[m];
+            output[2 * m + 1] = second[m];
+        }
     }
 
     /// <summary>The scaled sample at <paramref name="index"/> of an extended row, mirrored into <c>[i0, i1)</c>; the sources are the band rows, <c>u0</c> the first index of each.</summary>
@@ -645,10 +810,12 @@ internal static class InverseWavelet
     /// <see cref="FilterRow97"/> over a row given as its two band rows, for tests: <paramref name="low"/>
     /// holds the samples at the even indices of <c>[i0, i1)</c> and <paramref name="high"/> those at the odd ones.
     /// </summary>
-    internal static float[] FilterRow97ForTests(float[] low, float[] high, int i0, int i1)
+    internal static float[] FilterRow97ForTests(float[] low, float[] high, int i0, int i1, bool vector = false)
     {
         var row = new float[Math.Max(0, i1 - i0)];
-        FilterRow97(row, i0, i1, low, 0, (i0 + 1) >> 1, high, 0, i0 >> 1, new float[row.Length + 2 * IrreversibleMargin]);
+        var scratch = new float[row.Length + 2 * IrreversibleMargin];
+        if (vector) FilterRowVector97(row, i0, i1, low, 0, (i0 + 1) >> 1, high, 0, i0 >> 1, scratch);
+        else FilterRow97(row, i0, i1, low, 0, (i0 + 1) >> 1, high, 0, i0 >> 1, scratch);
         return row;
     }
 
