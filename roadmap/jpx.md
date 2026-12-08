@@ -396,3 +396,20 @@ only once 9/7, ICT and multiple layers are all in, and plan rung 2's end to incl
 > **What happened.** The order held, and the paragraph above was wrong about the payoff: it was
 > written from a probe that misread the wavelet byte, and four of the six images are 5/3 with
 > RCT. The two cheap wins plus layers decoded those four exactly, before the 9/7 filter existed.
+
+## Speed on the Internet Archive scan (Codecs #114)
+
+**Baseline, the "before" for the legs that follow.** Measured 2026-12-08 on SE1 (Snapdragon X, win-arm64, 4 logical processors), .NET 10.0.15, Release: `dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg2000-report --runs=7` (one warm-up, then the median of 7 runs per case). OpenJPEG is the pinned 2.5.4 `opj_decompress` (x64 Windows build, so emulated on this machine); its column is the whole-millisecond "decode time" it prints with `-r <reduce>`, so it is coarse for the small cases.
+
+| image | reduce | size | ours ms | allocated MB | LOH MB | OpenJPEG ms |
+|---|---|---|---|---|---|---|
+| crop | 0 | 512x512 | 29.7 | 8.4 | 7.5 | 5 |
+| crop | 1 | 256x256 | 4.1 | 2.2 | 1.1 | 2 |
+| crop | 2 | 128x128 | 2.2 | 0.6 | 0.2 | 1 |
+| full | 0 | 2455x4076 | 322.4 | 315.9 | 314.5 | 141 |
+| full | 1 | 1228x2038 | 97.3 | 79.7 | 78.3 | 35 |
+| full | 2 | 614x1019 | 23.4 | 20.6 | 19.2 | 13 |
+
+- The full scan at reduce 0 is about 2.3x OpenJPEG here, and nearly all of what it allocates is large-object-heap (314.5 of 315.9 MB). Run-to-run noise is large (a 3-run sitting read the crop at reduce 1 as 14.8 ms against 4.1 here): compare only cases from one run.
+- LOH bytes come from the runtime GC AllocationTick events (large kind) through an in-process `EventListener`; its limits are in `Jpeg2000DecodeReport.LohListener`. Allocation is `GC.GetTotalAllocatedBytes(true)` deltas.
+- `Jpeg2000DecodeBenchmarks` (BenchmarkDotNet, 6 cases: image x reduce) needs `--inProcess --job short` while pilot worktrees exist. `.github/workflows/jpeg2000-bench.yml` runs the report on demand only and never fails on numbers.
