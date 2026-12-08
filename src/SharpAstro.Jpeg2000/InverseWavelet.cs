@@ -194,6 +194,7 @@ internal static class InverseWavelet
         }
 
         var vector = Level >= 2;
+        var fused = Level >= 3 && height > 1;
         var lowRowBounds = lowPassBounds;
         for (var y = 0; y < height; y++)
         {
@@ -228,9 +229,88 @@ internal static class InverseWavelet
                     high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
                     extended);
             }
+
+            // Cut 3: the row just filtered goes straight into the vertical pipeline, while it is still in cache.
+            if (fused) VerticalStep97(samples, width, height, bounds.Y0, y);
         }
 
-        FilterColumns97(samples, width, bounds.Y0, bounds.Y1);
+        if (fused)
+        {
+            // The last rows have no row below them to wait for; drain what is still in flight.
+            for (var t = height; t < height + 4; t++) VerticalStep97(samples, width, height, bounds.Y0, t);
+        }
+        else
+        {
+            FilterColumns97(samples, width, bounds.Y0, bounds.Y1);
+        }
+    }
+
+    /// <summary>
+    /// One step of the fused vertical pass (cut 3), run as row <paramref name="t"/> arrives from the row
+    /// filter. <see cref="FilterColumns97"/> sweeps the whole plane five times (the scaling, then each
+    /// lifting step), reading and writing every row five times from memory. The same arithmetic can be
+    /// run as a pipeline, because a step on a row needs only its two neighbours' state after the step
+    /// before it: scale row <c>t</c>, then D on <c>t-1</c>, G on <c>t-2</c>, B on <c>t-3</c>, A on <c>t-4</c>
+    /// (each only where the row is of that step's parity). Within a step they go in that order, which is
+    /// what keeps each read ahead of the write that would spoil it: G(t-2) reads rows t-3 and t-1 after
+    /// D has written them and before B(t-3) and B(t-1) do. So each row is touched a handful of times
+    /// within a window of about six rows, and the plane is swept once. Every sample sees the same
+    /// operations, with the same operands, as in <see cref="FilterColumns97"/>.
+    /// </summary>
+    private static void VerticalStep97(Span<float> samples, int width, int height, int y0, int t)
+    {
+        if (t < height)
+        {
+            var row = samples.Slice(t * width, width);
+            var scale = ((y0 + t) & 1) == 0 ? K : InverseK;
+            ScaleInPlace(row, scale);
+        }
+
+        // y0 + j even is a row of the low-pass kind (steps D and B), odd of the high-pass (G and A).
+        TryLiftRow97(samples, width, height, t - 1, y0, 0, Delta);
+        TryLiftRow97(samples, width, height, t - 2, y0, 1, Gamma);
+        TryLiftRow97(samples, width, height, t - 3, y0, 0, Beta);
+        TryLiftRow97(samples, width, height, t - 4, y0, 1, Alpha);
+    }
+
+    private static void TryLiftRow97(Span<float> samples, int width, int height, int j, int y0, int parity, float c)
+    {
+        if ((uint)j >= (uint)height || ((y0 + j) & 1) != parity) return;
+
+        var row = samples.Slice(j * width, width);
+        var above = samples.Slice(MirrorRow(j - 1, height) * width, width);
+        var below = samples.Slice(MirrorRow(j + 1, height) * width, width);
+        LiftRowFrom97(row, above, below, c);
+    }
+
+    private static void ScaleInPlace(Span<float> row, float scale)
+    {
+        var x = 0;
+        var factor = new Vector<float>(scale);
+        for (; x <= row.Length - Vector<float>.Count; x += Vector<float>.Count)
+            (new Vector<float>(row[x..]) * factor).CopyTo(row[x..]);
+        for (; x < row.Length; x++) row[x] *= scale;
+    }
+
+    /// <summary><c>row -= c * (above + below)</c>, element-wise: one row of a vertical lifting step.</summary>
+    private static void LiftRowFrom97(Span<float> row, ReadOnlySpan<float> above, ReadOnlySpan<float> below, float c)
+    {
+        ref var r = ref MemoryMarshal.GetReference(row);
+        ref var a = ref MemoryMarshal.GetReference(above);
+        ref var b = ref MemoryMarshal.GetReference(below);
+        var width = row.Length;
+        if (above.Length < width || below.Length < width)
+            throw new InvalidOperationException("JPEG 2000: a lifting step reaches outside its rows.");
+
+        var factor = new Vector<float>(c);
+        var x = 0;
+        for (; x <= width - Vector<float>.Count; x += Vector<float>.Count)
+        {
+            var sum = Vector.LoadUnsafe(ref a, (nuint)x) + Vector.LoadUnsafe(ref b, (nuint)x);
+            (Vector.LoadUnsafe(ref r, (nuint)x) - factor * sum).StoreUnsafe(ref r, (nuint)x);
+        }
+
+        for (; x < width; x++) row[x] -= c * (above[x] + below[x]);
     }
 
     /// <summary>
@@ -830,6 +910,23 @@ internal static class InverseWavelet
 
         Filter97(row, i0, i1, new float[row.Length + 2 * IrreversibleMargin]);
         return row;
+    }
+
+    /// <summary>
+    /// The vertical 9/7 pass over a plane of rows (the rows already filtered horizontally), for tests:
+    /// the reference sweeps (<see cref="FilterColumns97"/>) or the fused pipeline fed row by row.
+    /// </summary>
+    internal static float[] Vertical97ForTests(float[] plane, int width, int height, int y0, bool fused)
+    {
+        var samples = (float[])plane.Clone();
+        if (!fused || height <= 1)
+        {
+            FilterColumns97(samples, width, y0, y0 + height);
+            return samples;
+        }
+
+        for (var t = 0; t < height + 4; t++) VerticalStep97(samples, width, height, y0, t);
+        return samples;
     }
 
     /// <summary>The 9/7 counterpart of <see cref="FilterForTests"/>.</summary>
