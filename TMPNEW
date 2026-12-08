@@ -1,0 +1,89 @@
+
+    /// <summary>
+    /// <see cref="FilterRow97"/> in vector form (cut 2). The row is held as two arrays, the even-index
+    /// samples (<c>E</c>) and the odd-index ones (<c>O</c>), each with the four-sample margin split into
+    /// two entries a side, so a lifting step is "every <c>E</c> less c times the two <c>O</c> beside it"
+    /// over contiguous floats, and the four steps run over whole vectors with unaligned loads. The row is
+    /// interleaved on the way out. Each sample still gets the same operations in the same order
+    /// (<c>x - c * (a + b)</c>, a multiply and a subtract, never a fused one), so the floats are the same.
+    /// </summary>
+    private static void FilterRowVector97(
+        Span<float> destination, int i0, int i1,
+        float[] low, int lowBase, int lowU0, float[] high, int highBase, int highU0, float[] scratch)
+    {
+        var length = i1 - i0;
+        if (length <= 0) return;
+
+        if (length == 1)
+        {
+            RefuseALoneHighPassSample(i0);
+            destination[0] = low[lowBase + (i0 >> 1) - lowU0];
+            return;
+        }
+
+        const int halfMargin = IrreversibleMargin / 2;
+        var origin = i0 - IrreversibleMargin;
+        var lowCount = ((i1 + 1) >> 1) - ((i0 + 1) >> 1);
+        var highCount = (i1 >> 1) - (i0 >> 1);
+        var evenCount = lowCount + 2 * halfMargin;
+        var oddCount = highCount + 2 * halfMargin;
+
+        var even = scratch.AsSpan(0, evenCount);
+        var odd = scratch.AsSpan(evenCount, oddCount);
+
+        var lowSource = low.AsSpan(lowBase);
+        var highSource = high.AsSpan(highBase);
+        var firstLow = (i0 + 1) >> 1;
+        var firstHigh = i0 >> 1;
+        Scale(lowSource.Slice(firstLow - lowU0, lowCount), even.Slice(halfMargin, lowCount), K);
+        Scale(highSource.Slice(firstHigh - highU0, highCount), odd.Slice(halfMargin, highCount), InverseK);
+
+        // The extension, mirrored from the row's own samples. Index a of the extended row is E[(a>>1) - firstEvenU]
+        // or O[...], by its parity, where the first entries sit two before the row's first.
+        for (var j = 0; j < IrreversibleMargin; j++)
+        {
+            var before = origin + j;
+            var after = i1 + j;
+            Put(before);
+            Put(after);
+        }
+
+        // 'delta' is 1 when the extended row starts on an odd index: then E[k] sits between O[k] and O[k + 1]
+        // (so E[k] has the neighbours O[k + delta - 1] and O[k + delta]), and O[k] between E[k - delta] and E[k - delta + 1].
+        var delta = (origin & 1) == 0 ? 0 : 1;
+
+        LiftHalf(even, odd, delta - 1, 1 - delta, Math.Min(evenCount, oddCount - delta), Delta);
+        LiftHalf(odd, even, -delta, delta, Math.Min(oddCount, evenCount - 1 + delta), Gamma);
+        LiftHalf(even, odd, delta - 1, 1 - delta, Math.Min(evenCount, oddCount - delta), Beta);
+        LiftHalf(odd, even, -delta, delta, Math.Min(oddCount, evenCount - 1 + delta), Alpha);
+
+        // Out: the row's first sample is E[2] when i0 is even, O[2] when it is odd.
+        var first = (i0 & 1) == 0 ? even : odd;
+        var second = (i0 & 1) == 0 ? odd : even;
+        Zip(first.Slice(halfMargin), second.Slice(halfMargin), destination, length >> 1);
+        if ((length & 1) != 0) destination[length - 1] = first[halfMargin + (length >> 1)];
+
+        void Put(int index)
+        {
+            var mirrored = Mirror(index, i0, i1);
+            if ((index & 1) == 0)
+                even[(index >> 1) - ((origin + 1) >> 1)] =
+                    lowSource[(mirrored >> 1) - lowU0] * K;
+            else
+                odd[(index >> 1) - (origin >> 1)] =
+                    highSource[(mirrored >> 1) - highU0] * InverseK;
+        }
+    }
+
+    /// <summary><c>destination[k] = source[k] * factor</c> over <c>source.Length</c> samples; the one multiply a scalar loop does.</summary>
+    private static void Scale(ReadOnlySpan<float> source, Span<float> destination, float factor)
+    {
+        ref var s = ref MemoryMarshal.GetReference(source);
+        ref var d = ref MemoryMarshal.GetReference(destination);
+        var k = 0;
+        var scale = new Vector<float>(factor);
+        for (; k <= source.Length - Vector<float>.Count; k += Vector<float>.Count)
+            (Vector.LoadUnsafe(ref s, (nuint)k) * scale).StoreUnsafe(ref d, (nuint)k);
+
+        for (; k < source.Length; k++) d = ref Unsafe.Add(ref d, 0) = d; // placeholder replaced below
+    }
