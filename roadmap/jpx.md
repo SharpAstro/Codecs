@@ -530,6 +530,11 @@ What was measured on the way, which the next person will want:
   decode, which is the same cost. Parallel code-block decode was judged and left out: tier-1 is 6 ms of the 34 at reduce 1, so four cores could
   take 4.5 ms at most, from a decode that is already at 1.0x. Parallelising the three components' wavelets (about 14 ms at reduce 1) is the
   larger lever if a later scan needs it, and would be bit-identical because the components are independent; it is the order to take them in.
+- **Next lever for LOH churn (issue #114 ask 4, reported and not reduced).** A full decode still allocates 315.9 MB, 314.5 MB of it on the LOH.
+  Reusing memory *inside one decode* is untried: the band arrays (about 114.5 MB) are dead once a component's wavelet has run, so the next
+  component could reuse that space or the previous component's DWT planes, with no pool and no memory held after the decode. It sits beside
+  the parallel-wavelet idea above, and the two conflict (parallel components need separate memory), so choose by what the viewer needs: less
+  LOH churn, or less time.
 - **The A/B method.** An environment variable selected the form for each A/B (`SHARPASTRO_J2K_DWT_LEVEL`, removed); each cut ran as two pairs
   back to back from one build, with the whole public decode timed by `--jpeg2000-report --runs=7`. The machine was at 30-40% from other
   processes throughout and the same form read differently between its two runs by up to 30% (cut 4's A/B: the form before it read 155 and 166 ms at

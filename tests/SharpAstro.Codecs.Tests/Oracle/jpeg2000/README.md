@@ -141,6 +141,6 @@ benchmark. Source: `...-p1-large.jp2` decoded by `opj_decompress` to a PPM, crop
 
 (`-n 6` is 5 levels, `-b 64,64` the original's code-block size; one tile, one layer, 2 guard bits and ICT are opj's defaults
 with `-I`). `opj_compress` has no switch for a QCC, and the original carries one for each of components 1 and 2, so the script
-patches two QCC markers into the main header after the QCD, restating the QCD's body (Lqcc = Lqcd + 1) and growing the `jp2c`
+patches two QCC markers into the main header after the QCD, restating the QCD's body (Lqcc = Lqcd + 1; they change nothing, so the crop does not test QCC handling, the real IA originals and the COC/QCC fixtures do) and growing the `jp2c`
 box to match; `opj_decompress` still decodes the patched file (checked by the script). Regenerate with
 `ONLY=ia-addresssettingfo01miss-p1-crop512 bash make-fixtures.sh`. Both originals are untouched.
