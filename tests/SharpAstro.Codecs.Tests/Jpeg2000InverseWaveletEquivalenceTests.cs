@@ -51,6 +51,31 @@ public class Jpeg2000InverseWaveletEquivalenceTests
         }
     }
 
+    /// <summary>
+    /// The fused vertical pass is the five sweeps: every height from 2 to 40 (the pipeline's fill and
+    /// drain, and the mirror at both edges), at both row parities, over widths that leave a vector tail.
+    /// </summary>
+    [Fact]
+    public void TheFusedVerticalPass_EqualsTheFiveSweeps()
+    {
+        foreach (var width in new[] { 1, 3, 4, 7, 16, 21 })
+        {
+            for (var height = 2; height <= 40; height++)
+            {
+                for (var y0 = 0; y0 < 2; y0++)
+                {
+                    var plane = Noise(width * height, width * 1000 + height * 10 + y0);
+                    var expected = InverseWavelet.Vertical97ForTests(plane, width, height, y0, fused: false);
+                    var actual = InverseWavelet.Vertical97ForTests(plane, width, height, y0, fused: true);
+
+                    for (var i = 0; i < expected.Length; i++)
+                        BitConverter.SingleToInt32Bits(actual[i]).ShouldBe(
+                            BitConverter.SingleToInt32Bits(expected[i]), $"width {width}, height {height}, y0 {y0}, sample {i}");
+                }
+            }
+        }
+    }
+
     public static TheoryData<string> Fixtures()
     {
         var data = new TheoryData<string>();
