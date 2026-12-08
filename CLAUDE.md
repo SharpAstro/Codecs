@@ -756,6 +756,27 @@ symmetric, so a lifted symmetric signal stays symmetric); and the passes decode 
 of the MQ coder (about 6%). After them a lossless decode is about 90% tier-1, essentially MQ
 decisions, and a lossy one about half and half.
 
+**Internet Archive scans are the opposite shape (3.45, Codecs #114).** A 2455x4076 RGB 9/7 scan has 136 code-blocks with passes, so
+tier-1 is 6 ms at every size and the inverse wavelet was 81-84% of the decode. Five cuts, one commit each, every one byte-identical
+(`Jpeg2000InverseWaveletEquivalenceTests` drives each restructured form against its kept reference for equal float bits): the interleave
+folded into the row pass (no clear, no per-sample `Mirror` modulo), a vector row filter over even/odd halves, the vertical scaling and four
+lifting steps as one pipelined pass (`VerticalStep97`: a row is scaled, then D, G, B, A run on rows t-1 to t-4 as row t arrives), a vector
+round/shift/clamp, and uninitialised planes. Median of 3 alternating pairs on SE1, whole public decode, before / after / OpenJPEG:
+**full 299.3 / 111.9 / 120.5 ms (0.93x), reduce 1 79.2 / 34.0 / 34.5 ms (0.99x; target 1.2x), reduce 2 26.5 / 14.7 / 13 ms (1.13x)**;
+allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things to know before touching it:
+
+- **Time the row and column passes apart before choosing.** The row pass was 65-75% of the DWT; the vertical fusion alone would have
+  been the wrong first cut.
+- **No fused multiply-add anywhere in the 9/7 forms**, by design: `x - c * (a + b)` is a multiply and a subtract in the scalar reference
+  and in every vector form, so each sample's float is the same bit pattern. A "faster" FMA kernel is a different decode.
+- **`InverseWavelet.Level` selects the form** (0 = the original path, 1-5 = each cut added). It is only ever set by the tests
+  (`LevelOverride`, per thread); production always runs the newest. Add a form by adding a level and a test that decodes every lossy
+  fixture, the IA crop included, at reduce 0-2 through both.
+- **What is left is first touch, not arithmetic**: at full size the convert is 30% of the decode because it page-faults a fresh 57 MB
+  output, which the vector rounding did not touch. Pooling the planes was dropped (`ArrayPool` rounds 33.7 MB up to 64 MiB). Parallel
+  code-block decode would buy at most ~4.5 ms of 34 at reduce 1; parallelising the three components' wavelets (~14 ms) is the lever left.
+  Tables and the per-cut A/B are in `roadmap/jpx.md` ("What the cuts did").
+
 ### Registered with the facade in 3.16
 
 JP2 and raw J2K both have magic bytes (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A` and `FF 4F FF 51`), and

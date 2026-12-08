@@ -322,13 +322,14 @@ internal static class InverseWavelet
     }
 
     /// <summary>
-    /// Which form of the 9/7 level runs: 0 is the reference (interleave, then filter in place), 1 and up
-    /// the cuts, in order. A switch for A/B timing and for the equivalence tests, not an API.
+    /// Which form of the 9/7 level runs: 0 is the reference (interleave the level, filter each row in place
+    /// with the scalar <see cref="Filter97"/>, five column sweeps, scalar convert, zeroed arrays), and each
+    /// number above it adds one cut from Codecs #114 (1 the interleave folded into the row pass, 2 the vector
+    /// row filter, 3 the fused vertical pipeline, 4 the vector convert, 5 uninitialised planes). Production is
+    /// always the newest; the number is only ever set by a test, so a machine that runs one form cannot let
+    /// the other rot. (The A/B timing of the cuts used an environment variable for the same switch, removed.)
     /// </summary>
-    internal static int Level => LevelOverride ?? DefaultLevel;
-
-    private static readonly int DefaultLevel =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPASTRO_J2K_DWT_LEVEL"), out var level) ? level : int.MaxValue;
+    internal static int Level => LevelOverride ?? int.MaxValue;
 
     /// <summary>Set by a test, on its own thread, to run a decode through one form of the level.</summary>
     [ThreadStatic] internal static int? LevelOverride;

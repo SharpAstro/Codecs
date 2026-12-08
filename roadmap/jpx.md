@@ -475,3 +475,62 @@ Limits, stated rather than hidden: the sampler puts 93-95% of leaf time on a syn
 6. **Nothing in tier-1 or tier-2 for this scan**: at most 8% at reduce 1 even if they were free.
 
 Cuts 1 to 3 together are worth 30-48 points against the 33 needed, so 1.2x at reduce 1 needs the interleave fusion and at least one filter cut, with cut 4 as margin. Full size has the same shape (84% wavelet, convert 11%), so the same cuts apply; at 2.7x it will not reach 1.2x on these alone.
+
+### What the cuts did (leg `decode-cuts`, 3.45)
+
+Five cuts landed, each its own commit with its A/B in the message, each byte-identical to what it replaced (the kept reference forms
+are driven by `Jpeg2000InverseWaveletEquivalenceTests`, which demands equal float bits, not a tolerance). The full 9/7 decode went from
+2.3-2.5x to about 1.0x OpenJPEG at reduce 1 and to 0.9x at full size, so **the 1.2x target is met at every size, with no parallelism**.
+
+**Before and after, one sitting** (SE1, `--jpeg2000-report --runs=7`, the original code path and the final one alternating, three pairs
+back to back, medians of the three; the original path is `InverseWavelet.LevelOverride = 0` in the tests, kept as the reference):
+
+| image | reduce | before ms | after ms | speed-up | allocated MB | LOH MB | OpenJPEG ms | after / OpenJPEG | before / OpenJPEG |
+|---|---|---|---|---|---|---|---|---|---|
+| crop 512x512 | 0 | 23.6 | 16.4 | 1.4x | 8.4 | 7.5 | 4 | | |
+| crop 256x256 | 1 | 3.9 | 2.8 | 1.4x | 2.2 | 1.1 | 2 | | |
+| crop 128x128 | 2 | 2.1 | 1.8 | 1.2x | 0.6 | 0.2 | 1 | | |
+| full 2455x4076 | 0 | 299.3 | 111.9 | **2.7x** | 315.9 | 314.5 | 120.5 | **0.93x** | 2.5x |
+| full 1228x2038 | 1 | 79.2 | 34.0 | **2.3x** | 79.7 | 78.3 | 34.5 | **0.99x** (target 1.2x) | 2.3x |
+| full 614x1019 | 2 | 26.5 | 14.7 | 1.8x | 20.6 | 19.2 | 13 | 1.13x | 2.0x |
+
+(The crops are 5-17 ms and OpenJPEG prints whole milliseconds, so no ratio is given for them. OpenJPEG's own column swung 34-40 ms at
+reduce 1 across the six runs; the ratios use the median of those six. Reduce 2 swung 11.8-18.3 ms after and 22.4-29.4 before: the small
+cases are the noisiest, read them as "about 1.1-1.2x".) **Allocation did not change**: the arrays are the same size, 315.9 MB per full
+decode and 314.5 MB of it large-object heap. Cut 5 only stops the runtime zeroing planes that are written before they are read; it does not
+shrink them. Single-thread and parallel are not kept apart because nothing here is parallel.
+
+| cut | commit message's A/B (reduce 1, ms, alternating pairs) | what it is |
+|---|---|---|
+| 1. interleave folded into the row pass; no clear, no per-sample modulo mirror | 90.5 / 61.1 and 85.3 / 73.8 | `FilterRow97` reads a row's low and high halves straight from the bands into its scratch |
+| 2. vector row filter over even/odd halves | 82.4 / 69.9 and 84.5 / 46.8 | `FilterRowVector97`: `Vector<float>` lifts with unaligned loads, zip back out (`AdvSimd.Arm64.ZipLow/High`, `Sse.Unpack`) |
+| 3. vertical scaling and lifting as one pipeline | 51.9 / 39.4 and 66.3 / 43.4 | `VerticalStep97`: as row t is filtered, scale t, then D on t-1, G on t-2, B on t-3, A on t-4; one sweep, not five |
+| 4. vector round / shift / clamp | 53.6 / 50.2 and 41.2 / 39.2 | `ConvertReal`; small, within noise, same direction every time; convert stage 9.5 to 7.8 ms at reduce 1, none at full |
+| 5. uninitialised planes | 43.5 / 40.1 and 46.6 / 37.7 | `GC.AllocateUninitializedArray` for the DWT buffers and the output |
+
+What was measured on the way, which the next person will want:
+
+- **The row pass was 65-75% of the DWT, not the column pass.** Timing them apart (skipping the column pass in a throwaway build) read the
+  DWT at reduce 1 as 41.8 and 48.8 ms with the columns and 31.3 and 30.8 without. That settled the order: the row filter before the
+  vertical fusion. The sampling profile's inference that the interleave was "21-26% of the loop" was about right; the row filter's per-sample
+  `Mirror` call (an integer modulo per sample) was not visible in it because the inliner hides leaf frames.
+- **Cut 1 alone, before any vector code, took reduce 1 from about 88 to about 67 ms.** It removed three things together, and the A/B does not
+  separate them: the level's clear, the four-band scatter with its per-sample bounds test and delegate, and the row filter's `Mirror` call (an
+  integer modulo) per sample, which is now eight calls a row.
+- **Rounding stays ties-to-even and every float is bit-identical**, which is why none of the vector forms use a fused multiply-add (the .NET
+  JIT does not contract `x - c * (a + b)` on its own; the vector code writes the multiply and the subtract as two operations, as the scalar does).
+- **What is left at reduce 1** (stage run of the final code, 32.4 ms): tier-1 passes 5.9 ms (18%, the fixed cost of 136 blocks), inverse DWT
+  13.8 (43%), ICT 1.6 (5%), convert 10.3 (32%), setup 1.3 (4%). At full size the convert is 41 ms of 136 (30%): it is bound by first touch of a
+  fresh 57 MB output array (page faults) and by dealing three components out at stride 3, not by arithmetic, which is why cut 4 barely moved it.
+  A single fused ICT + convert pass that wrote each pixel's three ushorts together would touch the three float planes once less (about 1.6 ms at
+  reduce 1) and is not worth a kernel of its own at this ratio.
+- **Not done, and why.** Pooling the DWT planes and band arrays across components was dropped: `ArrayPool` rents round a 33.7 MB plane up to
+  64 MiB (the JPEG strip engine already learned that), and a static cache would hold 100 MB for the life of the process. The saving it could earn
+  is the first-touch page faults of 315 MB at full size, which is where the convert stage's cost is; it would need the planes dropped after each
+  decode, which is the same cost. Parallel code-block decode was judged and left out: tier-1 is 6 ms of the 34 at reduce 1, so four cores could
+  take 4.5 ms at most, from a decode that is already at 1.0x. Parallelising the three components' wavelets (about 14 ms at reduce 1) is the
+  larger lever if a later scan needs it, and would be bit-identical because the components are independent; it is the order to take them in.
+- **The A/B method.** An environment variable selected the form for each A/B (`SHARPASTRO_J2K_DWT_LEVEL`, removed); each cut ran as two pairs
+  back to back from one build, with the whole public decode timed by `--jpeg2000-report --runs=7`. The machine was at 30-40% from other
+  processes throughout and the same form read differently between its two runs by up to 30% (cut 4's A/B: the form before it read 155 and 166 ms at
+  full, cut 4 read 144 and 148), so the table above is the final three-pair sitting and the per-cut numbers are the evidence of direction, not of size.

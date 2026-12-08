@@ -14,6 +14,32 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 3.45
+
+**`SharpAstro.Jpeg2000`: the 9/7 decode of an Internet Archive scan is 2.3-2.7x faster, at OpenJPEG's speed (Codecs #114).** A full
+2455x4076 RGB scan decoded in 299 ms and at reduce 1 in 79 ms, against OpenJPEG's 120 and 35; it now takes 112 and 34 ms
+(medians of three alternating pairs, one sitting on a Snapdragon X, whole public decode). Output is byte-identical: every cut keeps its
+scalar reference and `Jpeg2000InverseWaveletEquivalenceTests` drives both for equal float bits, on rows of every length 0-70 at both origin
+parities, on the vertical pass at heights 2-40, on the round/clamp at ties, rails, infinities and NaN, and on whole decodes of every lossy
+fixture at reduce 0-2. The inverse wavelet was 81-84% of the decode; tier-1 is 6 ms whatever the size on this scan. What changed:
+
+| | before | after | OpenJPEG |
+|---|---|---|---|
+| full, reduce 0 | 299.3 ms | 111.9 ms | 120.5 ms |
+| full, reduce 1 | 79.2 ms | 34.0 ms | 34.5 ms (target: 1.2x) |
+| full, reduce 2 | 26.5 ms | 14.7 ms | 13 ms |
+| allocated, full / LOH | 315.9 / 314.5 MB | 315.9 / 314.5 MB | |
+
+- the interleave is folded into the row pass (no clear of the level, no four-band scatter, no per-sample modulo for the mirror);
+- the row filter runs on even/odd halves in `Vector<float>` with the row zipped back out;
+- the vertical scaling and four lifting steps are one pipelined pass over the rows instead of five sweeps of the plane;
+- the round, level shift and clamp are vectorised (ties still to even);
+- the DWT planes and the output array are allocated uninitialised (every cell is written first).
+
+Nothing is parallel, so there are no single-thread and parallel figures to keep apart. Memory did not change: the planes are the same size,
+and what the 314.5 MB of LOH costs is first-touch page faults, which is what the convert stage now spends its time on. The per-cut A/B, what
+was measured on the way, and what was left out (plane pooling, parallel code-block decode) are in `roadmap/jpx.md`.
+
 ## 3.44
 
 **`SharpAstro.Jbig2`: a one-symbol dictionary's symbol IDs are zero bits wide, which makes an Internet Archive scan mask decode.**
