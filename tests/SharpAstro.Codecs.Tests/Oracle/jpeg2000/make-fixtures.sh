@@ -251,19 +251,21 @@ PYEOF
     # opj_compress has no switch for a QCC, and the original carries one per chroma component.
     # So the main header is patched: after the QCD, a QCC for component 1 and one for 2 that
     # restate the QCD (Lqcc = Lqcd + 1, Cqcc, then Sqcc and the steps unchanged), which decodes
-    # identically and gives the file the marker the decoder must read.
+    # identically. The QCCs therefore change nothing: they only put the marker in the file, and the real
+    # IA originals and the COC/QCC fixtures are what test QCC handling.
     "$PY" - "$crop" <<'PYEOF'
 import struct, sys
 p = sys.argv[1]
 b = open(p, 'rb').read()
-i = b.index(b'\xff\x5c')
+# Look from the jp2c payload on: a bare search would take the first FF 5C anywhere, JP2 header boxes included.
+j = b.index(b'jp2c') - 4
+i = b.index(b'\xff\x5c', j + 8)
 ln = struct.unpack('>H', b[i + 2:i + 4])[0]
 body = b[i + 4:i + 2 + ln]
 qcc = b''.join(b'\xff\x5d' + struct.pack('>HB', ln + 1, c) + body for c in (1, 2))
 end = i + 2 + ln
 b = b[:end] + qcc + b[end:]
-# The jp2c box (its length is the first 4 bytes before the tag) grows by the patch.
-j = b.index(b'jp2c') - 4
+# The jp2c box (its length is the first 4 bytes before the tag) grows by the patch; the patch lies after j.
 old = struct.unpack('>I', b[j:j + 4])[0]
 b = b[:j] + struct.pack('>I', old + len(qcc)) + b[j + 4:]
 open(p, 'wb').write(b)

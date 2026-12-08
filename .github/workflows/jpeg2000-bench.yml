@@ -5,6 +5,9 @@ name: JPEG 2000 bench
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   report:
     runs-on: ubuntu-latest
