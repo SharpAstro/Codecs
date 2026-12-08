@@ -115,7 +115,13 @@ internal static class BlockDecoder
             plane--;
         }
 
-        state.WriteTo(band, block);
+        if (state.TimeWrites)
+        {
+            var t = System.Diagnostics.Stopwatch.GetTimestamp();
+            state.WriteTo(band, block);
+            state.WriteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
+        }
+        else state.WriteTo(band, block);
     }
 
     /// <summary>
@@ -226,6 +232,12 @@ internal sealed class BlockState
     /// is unknown rather than at the bottom.
     /// </summary>
     private byte[] _lowestPlane = [];
+
+    /// <summary>When set, <see cref="WriteTo"/> is timed into <see cref="WriteTicks"/> (the stats entry point only).</summary>
+    public bool TimeWrites { get; init; }
+
+    /// <summary>Stopwatch ticks spent in <see cref="WriteTo"/> while <see cref="TimeWrites"/> was set.</summary>
+    public long WriteTicks;
 
     /// <summary>Readies the state for a <paramref name="width"/> x <paramref name="height"/> block of one orientation.</summary>
     public void Reset(int width, int height, BandKind kind)

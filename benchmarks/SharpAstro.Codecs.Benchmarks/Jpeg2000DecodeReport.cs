@@ -67,9 +67,40 @@ internal static partial class Jpeg2000DecodeReport
                 string opjMs = "n/a", basis = opjWhy;
                 if (opj is not null) (opjMs, basis) = RunOpj(opj, path, reduce, runs);
                 Console.WriteLine($"{name,-6} {reduce,6} {image.Width + "x" + image.Height,11} {Median(times),9:F1} {Median(allocs) / 1048576.0,9:F1} {Median(lohs) / 1048576.0,8:F1} {opjMs,9}  {basis}");
+                PrintBreakdown(data, reduce, runs, image);
             }
         }
         return 0;
+    }
+
+    /// <summary>
+    /// The per-stage breakdown (Jpeg2000DecodeStats): each stage's median over <paramref name="runs"/> runs, and the
+    /// sizes of the big arrays. Also checks the instrumented decode equals the plain one, sample for sample.
+    /// </summary>
+    private static void PrintBreakdown(byte[] data, int reduce, int runs, Jpeg2000Image plain)
+    {
+        var all = new List<Jpeg2000DecodeStats>();
+        for (var r = 0; r < runs; r++)
+        {
+            var s = new Jpeg2000DecodeStats();
+            var img = Jpeg2000Decoder.DecodeWithStats(data, reduce, s);
+            if (r == 0 && !img.Samples.AsSpan().SequenceEqual(plain.Samples))
+                Console.WriteLine("       !! DecodeWithStats output differs from Decode");
+            all.Add(s);
+        }
+
+        double M(Func<Jpeg2000DecodeStats, double> f) => Median(all.Select(f).ToList());
+        var total = M(s => s.TotalMs);
+        var stages = new (string Name, double Ms)[]
+        {
+            ("header", M(s => s.HeaderMs)), ("setup+alloc", M(s => s.SetupMs)), ("tier-2", M(s => s.Tier2Ms)),
+            ("tier-1 passes", M(s => s.Tier1PassesMs)), ("write-out/dequant", M(s => s.WriteOutMs)),
+            ("inverse DWT", M(s => s.WaveletMs)), ("ICT/RCT", M(s => s.ComponentTransformMs)), ("convert", M(s => s.ConvertMs)),
+        };
+        Console.WriteLine("       " + string.Join("  ", stages.Select(s => $"{s.Name} {s.Ms:F1} ms ({100 * s.Ms / total:F0}%)")) + $"  | total {total:F1} ms");
+        var f = all[0];
+        const double mb = 1048576.0;
+        Console.WriteLine($"       blocks {f.Blocks}; band arrays {f.BandArrayBytes / mb:F1} MB; DWT result planes {f.WaveletBufferBytes / mb:F1} MB (+ ~25% ping-pong each); output {f.OutputBytes / mb:F1} MB; largest array {f.LargestArrayBytes / mb:F1} MB; arrays >= 85 KB: {f.LohArrays}");
     }
 
     private static double Median(List<double> v) { var s = v.Order().ToList(); return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2; }
