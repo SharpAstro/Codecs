@@ -161,12 +161,134 @@ internal static class InverseWavelet
         if (width == 0 || height == 0) return;
 
         var samples = destination.AsSpan(0, width * height);
-        Interleave(samples, bounds, lowPass, lowPassBounds, resolution, band => band.Values);
 
+        if (Level < 1)
+        {
+            // The reference: interleave the whole level, then filter each row in place.
+            Interleave(samples, bounds, lowPass, lowPassBounds, resolution, band => band.Values);
+
+            for (var y = 0; y < height; y++)
+                Filter97(samples.Slice(y * width, width), bounds.X0, bounds.X1, extended);
+
+            FilterColumns97(samples, width, bounds.Y0, bounds.Y1);
+            return;
+        }
+
+        // Cut 1: the interleave is folded into the row pass. A row of the level is made of one row of
+        // a band that is low-pass horizontally (LL on an even row, LH on an odd one) and one that is
+        // high-pass (HL, HH), and FilterRow97 reads those straight into its scratch, so the level is
+        // never interleaved as a whole and, every cell being written by a row, never cleared.
+        Subband? hl = null, lh = null, hh = null;
+        foreach (var band in resolution.Bands)
+        {
+            switch (band.Kind)
+            {
+                case BandKind.Hl: hl = band; break;
+                case BandKind.Lh: lh = band; break;
+                case BandKind.Hh: hh = band; break;
+            }
+        }
+
+        var lowRowBounds = lowPassBounds;
         for (var y = 0; y < height; y++)
-            Filter97(samples.Slice(y * width, width), bounds.X0, bounds.X1, extended);
+        {
+            var absoluteRow = bounds.Y0 + y;
+            var v = absoluteRow >> 1;
+            float[] low, high;
+            Rect lowBounds, highBounds;
+            if ((absoluteRow & 1) == 0)
+            {
+                low = lowPass; lowBounds = lowRowBounds;
+                high = hl!.Values; highBounds = hl.Bounds;
+            }
+            else
+            {
+                low = lh!.Values; lowBounds = lh.Bounds;
+                high = hh!.Values; highBounds = hh.Bounds;
+            }
+
+            FilterRow97(
+                samples.Slice(y * width, width), bounds.X0, bounds.X1,
+                low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
+                high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
+                extended);
+        }
 
         FilterColumns97(samples, width, bounds.Y0, bounds.Y1);
+    }
+
+    /// <summary>
+    /// Which form of the 9/7 level runs: 0 is the reference (interleave, then filter in place), 1 and up
+    /// the cuts, in order. A switch for A/B timing and for the equivalence tests, not an API.
+    /// </summary>
+    internal static int Level => LevelOverride ?? DefaultLevel;
+
+    private static readonly int DefaultLevel =
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPASTRO_J2K_DWT_LEVEL"), out var level) ? level : int.MaxValue;
+
+    /// <summary>Set by a test, on its own thread, to run a decode through one form of the level.</summary>
+    [ThreadStatic] internal static int? LevelOverride;
+
+    /// <summary>
+    /// <see cref="Filter97"/> for one row of a level, reading it from the two band rows it is made of
+    /// instead of from an interleaved row. <c>low[lowBase + (u - lowU0)]</c> is the sample at index
+    /// <c>2u</c> and <c>high[highBase + (u - highU0)]</c> the one at <c>2u + 1</c>. Every operation on
+    /// every sample is the one <see cref="Filter97"/> does, in the same order, so the floats are the same.
+    /// </summary>
+    private static void FilterRow97(
+        Span<float> destination, int i0, int i1,
+        float[] low, int lowBase, int lowU0, float[] high, int highBase, int highU0, float[] scratch)
+    {
+        var length = i1 - i0;
+        if (length <= 0) return;
+
+        if (length == 1)
+        {
+            RefuseALoneHighPassSample(i0);
+            destination[0] = low[lowBase + (i0 >> 1) - lowU0];
+            return;
+        }
+
+        const int margin = IrreversibleMargin;
+        var origin = i0 - margin;
+        var count = length + 2 * margin;
+        var x = scratch.AsSpan(0, count);
+
+        // The row itself, scaled as it is read: the low-pass samples by K, the high-pass by 1/K.
+        var lowSource = low.AsSpan(lowBase);
+        var highSource = high.AsSpan(highBase);
+        var firstLow = (i0 + 1) >> 1;
+        var endLow = (i1 + 1) >> 1;
+        for (var u = firstLow; u < endLow; u++) x[margin + 2 * u - i0] = lowSource[u - lowU0] * K;
+
+        var firstHigh = i0 >> 1;
+        var endHigh = i1 >> 1;
+        for (var u = firstHigh; u < endHigh; u++) x[margin + 2 * u + 1 - i0] = highSource[u - highU0] * InverseK;
+
+        // The symmetric extension, mirrored from the row's own samples (the mirror of an index has the
+        // parity of the index, so the scale is the right one).
+        for (var j = 0; j < margin; j++)
+        {
+            x[j] = Mirrored(lowSource, lowU0, highSource, highU0, origin + j, i0, i1);
+            x[count - 1 - j] = Mirrored(lowSource, lowU0, highSource, highU0, origin + count - 1 - j, i0, i1);
+        }
+
+        var firstEven = (origin & 1) == 0 ? 0 : 1;
+        var firstOdd = 1 - firstEven;
+
+        Lift97(x, firstEven, Delta);
+        Lift97(x, firstOdd, Gamma);
+        Lift97(x, firstEven, Beta);
+        Lift97(x, firstOdd, Alpha);
+
+        x.Slice(margin, length).CopyTo(destination);
+    }
+
+    /// <summary>The scaled sample at <paramref name="index"/> of an extended row, mirrored into <c>[i0, i1)</c>; the sources are the band rows, <c>u0</c> the first index of each.</summary>
+    private static float Mirrored(ReadOnlySpan<float> low, int lowU0, ReadOnlySpan<float> high, int highU0, int index, int i0, int i1)
+    {
+        var mirrored = Mirror(index, i0, i1);
+        return (mirrored & 1) == 0 ? low[(mirrored >> 1) - lowU0] * K : high[(mirrored >> 1) - highU0] * InverseK;
     }
 
     /// <summary>
@@ -517,6 +639,30 @@ internal static class InverseWavelet
         var signal = (int[])interleaved.Clone();
         Filter(signal.AsSpan(), i0, i1, new int[signal.Length + 8], new int[signal.Length + 8]);
         return signal;
+    }
+
+    /// <summary>
+    /// <see cref="FilterRow97"/> over a row given as its two band rows, for tests: <paramref name="low"/>
+    /// holds the samples at the even indices of <c>[i0, i1)</c> and <paramref name="high"/> those at the odd ones.
+    /// </summary>
+    internal static float[] FilterRow97ForTests(float[] low, float[] high, int i0, int i1)
+    {
+        var row = new float[Math.Max(0, i1 - i0)];
+        FilterRow97(row, i0, i1, low, 0, (i0 + 1) >> 1, high, 0, i0 >> 1, new float[row.Length + 2 * IrreversibleMargin]);
+        return row;
+    }
+
+    /// <summary>The same row through the reference: interleave it, then <see cref="Filter97"/>.</summary>
+    internal static float[] FilterRow97ReferenceForTests(float[] low, float[] high, int i0, int i1)
+    {
+        var row = new float[Math.Max(0, i1 - i0)];
+        var firstLow = (i0 + 1) >> 1;
+        var firstHigh = i0 >> 1;
+        for (var i = i0; i < i1; i++)
+            row[i - i0] = (i & 1) == 0 ? low[(i >> 1) - firstLow] : high[(i >> 1) - firstHigh];
+
+        Filter97(row, i0, i1, new float[row.Length + 2 * IrreversibleMargin]);
+        return row;
     }
 
     /// <summary>The 9/7 counterpart of <see cref="FilterForTests"/>.</summary>
