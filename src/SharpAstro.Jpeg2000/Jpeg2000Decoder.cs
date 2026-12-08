@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 
 namespace SharpAstro.Jpeg2000;
@@ -222,8 +223,32 @@ public static class Jpeg2000Decoder
         return reduce;
     }
 
-    private static Jpeg2000Image DecodeCodestream(ReadOnlySpan<byte> data, int reduce)
+    /// <summary>
+    /// <see cref="Decode(ReadOnlySpan{byte}, int)"/> with a per-stage breakdown in <paramref name="stats"/>.
+    /// The output is the public decode's, byte for byte: the same code runs, with a timestamp per stage.
+    /// </summary>
+    internal static Jpeg2000Image DecodeWithStats(ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats stats)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(reduce);
+        var t0 = Stopwatch.GetTimestamp();
+        var codestream = data;
+        Jp2Colour? colour = null;
+        var isJp2 = Jp2Reader.LooksLikeJp2(data);
+        if (isJp2)
+        {
+            var layout = Jp2Reader.Read(data);
+            codestream = data.Slice(layout.CodestreamStart, layout.CodestreamLength);
+            colour = layout.Colour;
+        }
+
+        var image = DecodeCodestream(codestream, reduce, stats);
+        stats.TotalMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - t0);
+        return isJp2 ? image with { Colour = colour } : image;
+    }
+
+    private static Jpeg2000Image DecodeCodestream(ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats? stats = null)
+    {
+        var tHeader = stats is null ? 0 : Stopwatch.GetTimestamp();
         var header = CodestreamReader.Read(data);
         var siz = header.Siz;
 
@@ -236,6 +261,8 @@ public static class Jpeg2000Decoder
         var budget = new Jpeg2000SampleBudget(
             Jpeg2000Limits.BudgetFor(siz.Width, siz.Height, siz.Components.Length));
 
+        var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
+        if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
         var components = new TileComponent[siz.Components.Length];
         for (var c = 0; c < components.Length; c++)
         {
@@ -249,16 +276,21 @@ public static class Jpeg2000Decoder
         // Tier-2 first, over the whole tile-part: it discovers which code-blocks
         // carry data and where, without decoding any of it. The components'
         // packets are interleaved in the tile-part, so it reads them all at once.
+        var tTier2 = stats is null ? 0 : Stopwatch.GetTimestamp();
+        if (stats is not null) stats.SetupMs = Jpeg2000DecodeStats.Ms(tTier2 - tSetup);
         Tier2.ReadPackets(header, components, tilePartData);
+        if (stats is not null) stats.Tier2Ms = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTier2);
 
         // Then tier-1, block by block, and the inverse wavelet, component by
         // component: in integers for a 5/3 component, in floats for a 9/7 one.
         var integers = new int[components.Length][];
         var reals = new float[components.Length][];
-        var blockState = new BlockState();
+        var blockState = new BlockState { TimeWrites = stats is not null };
+        long tier1Ticks = 0, waveletTicks = 0;
         for (var c = 0; c < components.Length; c++)
         {
             var tile = components[c];
+            var tBlocks = stats is null ? 0 : Stopwatch.GetTimestamp();
             for (var r = 0; r < tile.DecodedResolutions; r++)
             {
                 foreach (var band in tile.Resolutions[r].Bands)
@@ -266,28 +298,64 @@ public static class Jpeg2000Decoder
                     foreach (var block in band.Blocks)
                     {
                         BlockDecoder.Decode(band, block, tilePartData, blockState);
+                        if (stats is not null && block.PassCount > 0) stats.Blocks++;
+                    }
+
+                    if (stats is not null)
+                    {
+                        var bytes = (long)band.Coefficients.Length * sizeof(int) + (long)band.Values.Length * sizeof(float);
+                        stats.BandArrayBytes += bytes;
+                        if (bytes > 0) stats.Note(bytes);
                     }
                 }
             }
+
+            var tWavelet = stats is null ? 0 : Stopwatch.GetTimestamp();
+            tier1Ticks += tWavelet - tBlocks;
 
             var decodedBounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
             budget.Charge(decodedBounds.Width, decodedBounds.Height);
             if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions);
             else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions);
+            if (stats is not null)
+            {
+                waveletTicks += Stopwatch.GetTimestamp() - tWavelet;
+                var bytes = ((long)(integers[c]?.Length ?? 0) + (reals[c]?.Length ?? 0)) * 4;
+                stats.WaveletBufferBytes += bytes;
+                stats.Note(bytes);
+            }
+        }
+
+        if (stats is not null)
+        {
+            stats.WriteOutMs = Jpeg2000DecodeStats.Ms(blockState.WriteTicks);
+            stats.Tier1PassesMs = Jpeg2000DecodeStats.Ms(tier1Ticks - blockState.WriteTicks);
+            stats.WaveletMs = Jpeg2000DecodeStats.Ms(waveletTicks);
         }
 
         // G.1.2: the component transform comes between the wavelet and the
         // level shift. The reader has already checked that components 0 to 2
         // share one wavelet, which picks RCT for the 5/3 and ICT for the 9/7.
+        var tTransform = stats is null ? 0 : Stopwatch.GetTimestamp();
         if (header.MultipleComponentTransform)
         {
             if (components[0].Irreversible) ComponentTransform.InverseIct(reals[0], reals[1], reals[2]);
             else ComponentTransform.InverseRct(integers[0], integers[1], integers[2]);
         }
 
+        var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
+        if (stats is not null) stats.ComponentTransformMs = Jpeg2000DecodeStats.Ms(tConvert - tTransform);
         var first = components[0];
-        return LevelShift(
+        var result = LevelShift(
             integers, reals, first.Resolutions[first.DecodedResolutions - 1].Bounds, siz.Components[0].BitDepth);
+        if (stats is not null)
+        {
+            stats.ConvertMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tConvert);
+            stats.OutputBytes = (long)result.Samples.Length * sizeof(ushort);
+            stats.Note(stats.OutputBytes);
+        }
+
+        return result;
     }
 
     /// <summary>
