@@ -42,6 +42,19 @@ internal static class Program
             return;
         }
 
+        // --profile-jpeg2000 <reduce> [seconds]: single-thread decode loop of the IA scan, for a CPU sampler (dotnet-trace).
+        if (args.Length > 1 && args[0] == "--profile-jpeg2000")
+        {
+            var data = File.ReadAllBytes(Jpeg2000DecodeReport.PathOf("full"));
+            var reduce = int.Parse(args[1]);
+            var seconds = args.Length > 2 ? int.Parse(args[2]) : 10;
+            var end = DateTime.UtcNow.AddSeconds(seconds);
+            var n = 0;
+            while (DateTime.UtcNow < end) { SharpAstro.Jpeg2000.Jpeg2000Decoder.Decode(data, reduce); n++; }
+            Console.WriteLine($"{n} decodes at reduce {reduce}");
+            return;
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 }
