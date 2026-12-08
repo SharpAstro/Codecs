@@ -384,7 +384,10 @@ public static class Jpeg2000Decoder
         var maximum = (1 << bitDepth) - 1;
         var count = integers.Length;
 
-        var output = new ushort[(long)bounds.Width * bounds.Height * count];
+        // Every slot is written below (each component writes its own slot of every pixel), so the
+        // array need not be zeroed first when the cut is on.
+        var length = checked((int)((long)bounds.Width * bounds.Height * count));
+        var output = InverseWavelet.Level >= 5 ? GC.AllocateUninitializedArray<ushort>(length) : new ushort[length];
         for (var c = 0; c < count; c++)
         {
             if (integers[c] is { } plane)
