@@ -226,6 +226,52 @@ for spec in "${LOSSY[@]}"; do
     printf '  %-24s %6s bytes  %s\n' "$name.j2k" "$(wc -c < "$j2k")" "$extra"
 done
 
+# Internet Archive crop (Codecs #114): a 512x512 piece of the large IA scan (title text and the
+# smear around it), re-encoded with the original's features so the decode benchmark has a CI-sized
+# input. The original (marker dump) is JP2, RLCP, 9/7 + ICT, 5 levels (-n 6), one tile, one layer,
+# 64x64 code-blocks, 2 guard bits, a QCC for components 1 and 2.
+IA_CROP=ia-addresssettingfo01miss-p1-crop512
+IA_LARGE="$LOSSY_OUT/ia-addresssettingfo01miss-p1-large.jp2"
+IA_CROP_X=600   # offset into the decoded large scan; "AN ADDRESS" sits at about x 540-1800, y 360-480
+IA_CROP_Y=300
+if selected "$IA_CROP"; then
+    "$DECOMPRESS" -i "$IA_LARGE" -o "$SCRATCH/ia-large.ppm" > /dev/null 2>&1
+    "$PY" - "$SCRATCH/ia-large.ppm" "$SCRATCH/ia-crop.ppm" "$IA_CROP_X" "$IA_CROP_Y" <<'PYEOF'
+import re, sys
+b = open(sys.argv[1], 'rb').read()
+m = re.match(rb'P6\s+(?:#[^\n]*\n\s*)?(\d+)\s+(\d+)\s+255\s', b)
+w, h = int(m.group(1)), int(m.group(2))
+px = b[len(b) - w * h * 3:]
+x0, y0, n = int(sys.argv[3]), int(sys.argv[4]), 512
+rows = b''.join(px[((y0 + y) * w + x0) * 3:((y0 + y) * w + x0 + n) * 3] for y in range(n))
+open(sys.argv[2], 'wb').write(b'P6\n%d %d\n255\n' % (n, n) + rows)
+PYEOF
+    crop="$LOSSY_OUT/$IA_CROP.jp2"
+    "$COMPRESS" -i "$SCRATCH/ia-crop.ppm" -o "$crop" -I -p RLCP -n 6 -b 64,64 -r 40 > /dev/null 2>&1
+    # opj_compress has no switch for a QCC, and the original carries one per chroma component.
+    # So the main header is patched: after the QCD, a QCC for component 1 and one for 2 that
+    # restate the QCD (Lqcc = Lqcd + 1, Cqcc, then Sqcc and the steps unchanged), which decodes
+    # identically and gives the file the marker the decoder must read.
+    "$PY" - "$crop" <<'PYEOF'
+import struct, sys
+p = sys.argv[1]
+b = open(p, 'rb').read()
+i = b.index(b'\xff\x5c')
+ln = struct.unpack('>H', b[i + 2:i + 4])[0]
+body = b[i + 4:i + 2 + ln]
+qcc = b''.join(b'\xff\x5d' + struct.pack('>HB', ln + 1, c) + body for c in (1, 2))
+end = i + 2 + ln
+b = b[:end] + qcc + b[end:]
+# The jp2c box (its length is the first 4 bytes before the tag) grows by the patch.
+j = b.index(b'jp2c') - 4
+old = struct.unpack('>I', b[j:j + 4])[0]
+b = b[:j] + struct.pack('>I', old + len(qcc)) + b[j + 4:]
+open(p, 'wb').write(b)
+PYEOF
+    "$DECOMPRESS" -i "$crop" -o "$SCRATCH/ia-crop-rt.ppm" > /dev/null 2>&1 || { echo "    patched QCC crop does not decode" >&2; exit 1; }
+    printf '  %-24s %6s bytes\n' "$IA_CROP.jp2" "$(wc -c < "$crop")"
+fi
+
 [ -z "${ONLY:-}" ] || exit 0
 
 # Four components, which no PNM carries, so the source is a planar .raw (what

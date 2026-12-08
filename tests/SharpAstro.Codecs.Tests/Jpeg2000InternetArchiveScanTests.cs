@@ -18,6 +18,7 @@ public class Jpeg2000InternetArchiveScanTests
     {
         "ia-addresssettingfo01miss-p1",
         "ia-addresssettingfo01miss-p1-large",
+        "ia-addresssettingfo01miss-p1-crop512",
     };
 
     private static byte[] Scan(string name) =>
@@ -41,6 +42,13 @@ public class Jpeg2000InternetArchiveScanTests
 
         // The main header carries a QCC (0xFF5D).
         codestream.IndexOf(new byte[] { 0xFF, 0x5D }).ShouldBeGreaterThan(0);
+
+        // The code-block size is the original's (64x64), whichever of the three this is.
+        var original = Scan("ia-addresssettingfo01miss-p1-large");
+        var originalLayout = Jp2Reader.Read(original);
+        var originalHeader = CodestreamReader.Read(original.AsSpan(originalLayout.CodestreamStart, originalLayout.CodestreamLength));
+        header.ComponentCoding[0].CodeBlockWidthExponent.ShouldBe(originalHeader.ComponentCoding[0].CodeBlockWidthExponent);
+        header.ComponentCoding[0].CodeBlockHeightExponent.ShouldBe(originalHeader.ComponentCoding[0].CodeBlockHeightExponent);
     }
 
     [Theory]
