@@ -35,6 +35,13 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg2000-report [--runs=N]
+        if (args.Length > 0 && args[0] == "--jpeg2000-report")
+        {
+            Environment.Exit(Jpeg2000DecodeReport.Run(args));
+            return;
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 }
