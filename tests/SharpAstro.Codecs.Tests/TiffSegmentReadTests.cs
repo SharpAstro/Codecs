@@ -106,9 +106,10 @@ public sealed class TiffSegmentReadTests
         using var ms = new MemoryStream();
         await using (var writer = TiffWriter.Create(ms))
         {
-            await writer.AddPageAsync(first, 20, 12, Options(1, 8, TiffCompression.Uncompressed, tiled: false));
-            await writer.AddPageAsync(second, Width, Height, Options(3, 16, TiffCompression.Deflate, tiled: true));
-            await writer.FlushAsync();
+            var ct = TestContext.Current.CancellationToken;
+            await writer.AddPageAsync(first, 20, 12, Options(1, 8, TiffCompression.Uncompressed, tiled: false), ct);
+            await writer.AddPageAsync(second, Width, Height, Options(3, 16, TiffCompression.Deflate, tiled: true), ct);
+            await writer.FlushAsync(ct);
         }
         var tiff = ms.ToArray();
 

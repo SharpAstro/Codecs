@@ -13,7 +13,7 @@ namespace SharpAstro.Codecs.Benchmarks;
 /// fast it gets, which is the trap that already caught the colour-convert kernel in
 /// SharpAstro.Jpeg.</para>
 ///
-/// <para><see cref="MemoryDiagnoser"/> earns its place here: <c>Dct2d</c> allocates its
+/// <para><see cref="MemoryDiagnoserAttribute"/> earns its place here: <c>Dct2d</c> allocates its
 /// scratch, column and column-scratch buffers on every call, and it is called per block per
 /// channel, so that churn should show up in the Allocated column.</para>
 /// </summary>

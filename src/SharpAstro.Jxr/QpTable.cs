@@ -4,7 +4,7 @@ namespace SharpAstro.Jxr;
 /// A DC_QP() / LP_QP() / HP_QP() block — T.832 §8.4.22, §8.4.23, §8.4.24.
 /// Carries one or more per-component QP vectors. The number of vectors is
 /// per-band (1 for DC, NumLPQPs / NumHPQPs for LP / HP). The shape inside
-/// each vector depends on <see cref="ComponentMode"/>: UNIFORM = single
+/// each vector depends on its <see cref="QpComponentMode"/>: UNIFORM = single
 /// shared QP across all components, SEPARATE = luma vs chroma split,
 /// INDEPENDENT = per-component values.
 /// </summary>
@@ -26,7 +26,7 @@ public sealed class QpTable
     /// <summary>Layout chosen by the encoder for each QP row.</summary>
     public required QpComponentMode[] ComponentModes { get; init; }
 
-    /// <summary>QPs[<paramref name="row"/>, <paramref name="component"/>]. Always materialized to per-component values regardless of COMPONENT_MODE.</summary>
+    /// <summary>QPs[<c>row</c>, <c>component</c>]. Always materialized to per-component values regardless of COMPONENT_MODE.</summary>
     public required byte[,] Qps { get; init; }
 
     /// <summary>QP for a given row + component — convenience indexer for dequant code.</summary>

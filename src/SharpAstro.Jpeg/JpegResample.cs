@@ -7,7 +7,7 @@ namespace SharpAstro.Jpeg;
 /// Chroma (and generally, any subsampled component) row upsamplers — 1:1 ports
 /// of stb_image's <c>stbi__resample_row_*</c> kernels, which themselves match
 /// libjpeg's "fancy" triangular (3/4–1/4) interpolation. Each call produces one
-/// output-resolution row into <paramref name="dst"/> from one or two
+/// output-resolution row (its <c>dst</c>) from one or two
 /// plane-resolution rows.
 /// </summary>
 internal static class JpegResample

@@ -11,7 +11,7 @@ namespace SharpAstro.Jpeg;
 /// Every ratio field here is a <b>linear</b> value (matching libultrahdr's public
 /// metadata struct); the XMP serialization stores <see cref="GainMapMin"/>,
 /// <see cref="GainMapMax"/>, <see cref="HdrCapacityMin"/> and
-/// <see cref="HdrCapacityMax"/> as log2 — <see cref="GainMapXmp"/> converts on
+/// <see cref="HdrCapacityMax"/> as log2 — SharpAstro.Jpeg.GainMap's <c>GainMapXmp</c> converts on
 /// the way in and out. <see cref="Gamma"/> and the offsets are linear in both.
 /// </para>
 /// <para>

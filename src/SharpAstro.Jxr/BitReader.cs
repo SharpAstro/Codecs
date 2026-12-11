@@ -26,7 +26,8 @@ public ref struct BitReader
     /// <summary>Total bits consumed so far.</summary>
     public readonly int BitPosition => _byteOffset * 8 + _bitOffset;
 
-    /// <summary>Current byte-aligned read position (valid after <see cref="AlignToByte"/>-style use).
+    /// <summary>Current byte-aligned read position (valid while the reader is byte-aligned, as after
+    /// <see cref="SeekToByte"/>).
     /// Used by FREQUENCY-mode decode to anchor the per-band packet offsets from the index table.</summary>
     public readonly int BytePosition => _byteOffset;
 
