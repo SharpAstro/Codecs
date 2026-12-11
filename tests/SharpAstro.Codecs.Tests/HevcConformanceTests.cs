@@ -16,7 +16,9 @@ public sealed class HevcConformanceTests(ITestOutputHelper output)
     private static readonly string Root = Path.Combine(AppContext.BaseDirectory, "Fixtures", "hevc-conformance");
 
     internal static string[] Present() =>
-        Directory.Exists(Root) ? Directory.GetFiles(Root, "*.bit").Select(Path.GetFileNameWithoutExtension).Order().ToArray()! : [];
+        Directory.Exists(Root)
+            ? Directory.GetFiles(Root, "*.bit").Select(static f => Path.GetFileNameWithoutExtension(f.AsSpan()).ToString()).Order().ToArray()
+            : [];
 
     /// <summary>
     /// Streams whose first picture this decoder must decode exactly as ffmpeg does, with what each is for: a

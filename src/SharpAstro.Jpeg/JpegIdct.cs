@@ -393,7 +393,7 @@ internal static class JpegIdct
     /// <summary>
     /// Descales, clamps and scatters one row-pass result (lane j = row
     /// <paramref name="rowBase"/> + j, all at column <paramref name="col"/>) into the
-    /// output plane. <see cref="Vector128.Min(Vector128{int}, Vector128{int})"/> /
+    /// output plane. <see cref="Vector128.Min{T}(Vector128{T}, Vector128{T})"/> /
     /// <c>Max</c> reproduce <see cref="Clamp"/> branchlessly.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

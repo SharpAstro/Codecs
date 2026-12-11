@@ -46,7 +46,7 @@ public sealed record JxrTileLayout(int[] TileWidthInMb, int[] TileHeightInMb)
     /// <summary>
     /// Build the MB-edge masks that the DC-prediction encode/decode steps use to
     /// suppress prediction across tile
-    /// boundaries. <paramref name="leftEdgeMask"/>[x, y] is true iff MB
+    /// boundaries. <c>leftEdgeMask[x, y]</c> is true iff MB
     /// column <c>x</c> is the leftmost in some tile; similar for top.
     /// </summary>
     public (bool[,] leftEdgeMask, bool[,] topEdgeMask) BuildMasks(int widthInMb, int heightInMb)

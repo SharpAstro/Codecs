@@ -176,10 +176,10 @@ public sealed class PngTextTests
     {
         using var ms = new MemoryStream();
         ms.Write(png.AsSpan(0, png.Length - 12));
+        Span<byte> buf = stackalloc byte[4];
         foreach (var (type, data) in chunks)
         {
             var typeBytes = Encoding.ASCII.GetBytes(type);
-            Span<byte> buf = stackalloc byte[4];
             BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)data.Length);
             ms.Write(buf);
             ms.Write(typeBytes);

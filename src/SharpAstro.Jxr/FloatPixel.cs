@@ -4,7 +4,7 @@ namespace SharpAstro.Jxr;
 /// JPEG XR's custom-float ⟷ internal-integer ("PixelI") conversion, ported from
 /// jxrlib <c>float2pixel</c> (strenc.c) / <c>pixel2float</c> (strdec.c). A 32-bit
 /// IEEE float is mapped to a sign-magnitude integer with a chosen exponent bias
-/// (<paramref name="c"/>) and mantissa length (<paramref name="lm"/> bits). The
+/// (<c>c</c>) and mantissa length (<c>lm</c> bits). The
 /// mapping <b>quantizes the mantissa to <c>lm</c> bits</b>, so it is lossy at the
 /// float level unless the source already fits — that precision/size trade-off is the
 /// point of BD32F/BD16F. The codec then losslessly preserves the integer value, so

@@ -186,12 +186,12 @@ internal sealed class GifCompositor
         Canvas = new byte[checked(container.Info.Width * container.Info.Height * 4)];
     }
 
-    /// <summary>The working canvas, RGBA8; it holds the state after the last <see cref="Draw"/>.</summary>
+    /// <summary>The working canvas, RGBA8; it holds the state after the last <see cref="DrawNext"/>.</summary>
     public byte[] Canvas { get; }
 
     public int FrameCount => _container.Frames.Length;
 
-    /// <summary>Index <see cref="Draw"/> will draw next.</summary>
+    /// <summary>Index <see cref="DrawNext"/> will draw next.</summary>
     public int NextIndex => _next;
 
     /// <summary>Disposes the frame before, then draws frame <see cref="NextIndex"/>. Returns true when its pixels came up short.</summary>
