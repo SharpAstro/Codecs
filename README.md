@@ -1,4 +1,4 @@
-# SharpAstro Codecs
+# SharpAstro.Codecs
 
 [![NuGet](https://img.shields.io/nuget/v/SharpAstro.Codecs)](https://www.nuget.org/packages/SharpAstro.Codecs/)
 [![CI/CD](https://github.com/SharpAstro/Codecs/actions/workflows/dotnet.yml/badge.svg)](https://github.com/SharpAstro/Codecs/actions/workflows/dotnet.yml)
@@ -59,6 +59,8 @@ dotnet add package SharpAstro.Webp
 dotnet add package SharpAstro.Gif
 dotnet add package SharpAstro.Heif
 ```
+
+Every package has its own README on its nuget.org page, with an example.
 
 ## Usage
 

@@ -1,0 +1,29 @@
+# SharpAstro.Jpeg2000
+
+A clean-room JPEG 2000 Part 1 decoder, written for PDF's `/JPXDecode` filter: raw J2K codestreams and JP2 files, 1 to
+16-bit unsigned components, the reversible 5/3 and irreversible 9/7 wavelets, every progression order and any number
+of quality layers. It can decode at reduced resolution without decoding the finest levels at all. Anything outside
+what it handles (tiles, precincts, signed components and more) throws `NotSupportedException` naming the feature,
+never a plausible wrong picture. Decode only.
+
+```bash
+dotnet add package SharpAstro.Jpeg2000
+```
+
+## Usage
+
+```csharp
+using SharpAstro.Jpeg2000;
+
+byte[] jp2 = File.ReadAllBytes("image.jp2");
+Jpeg2000Image image = Jpeg2000Decoder.Decode(jp2);
+Console.WriteLine($"{image.Width} x {image.Height}, {image.Components} components at {image.BitDepth} bits");
+ushort[] samples = image.Samples;     // interleaved components
+byte[] eightBit = image.To8Bit();     // shifted down to 8 bits, not rescaled
+
+Jpeg2000Image half = Jpeg2000Decoder.Decode(jp2, reduce: 1);   // each side halved, finest level never decoded
+```
+
+`ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.
+
+Pure managed, AOT compatible, `net10.0`, released in lockstep with the other SharpAstro codecs. Public domain ([Unlicense](https://github.com/SharpAstro/Codecs/blob/master/UNLICENSE)). What each codec does and does not support is in [CODECS.md](https://github.com/SharpAstro/Codecs/blob/master/CODECS.md); more in the [Codecs repository](https://github.com/SharpAstro/Codecs).
