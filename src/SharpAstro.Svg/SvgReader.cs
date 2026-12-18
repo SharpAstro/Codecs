@@ -81,20 +81,19 @@ public static class SvgReader
 
     /// <summary>Reads a document from its text.</summary>
     /// <exception cref="InvalidDataException">Not well-formed XML, not an SVG document, or over a limit in <paramref name="options"/>.</exception>
-    public static SvgDocument Parse(string svg, SvgReadOptions? options = null)
-    {
-        ArgumentNullException.ThrowIfNull(svg);
-        options ??= SvgReadOptions.Default;
-        using var text = new StringReader(svg);
-        using XmlReader xml = XmlReader.Create(text, Settings(options));
-        return Read(xml, options);
-    }
+    public static SvgDocument Parse(string svg, SvgReadOptions? options = null) => ParseText(svg, options, null);
 
     /// <summary>As <see cref="Parse(string, SvgReadOptions?)"/>, also filling <paramref name="counts"/> with the work done, even when the read is refused.</summary>
     internal static SvgDocument Parse(string svg, SvgReadOptions? options, SvgReadCounts counts)
     {
-        ArgumentNullException.ThrowIfNull(svg);
         ArgumentNullException.ThrowIfNull(counts);
+        return ParseText(svg, options, counts);
+    }
+
+    // The one body of both Parse overloads, so the counted read cannot drift from the public one.
+    private static SvgDocument ParseText(string svg, SvgReadOptions? options, SvgReadCounts? counts)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
         options ??= SvgReadOptions.Default;
         using var text = new StringReader(svg);
         using XmlReader xml = XmlReader.Create(text, Settings(options));
