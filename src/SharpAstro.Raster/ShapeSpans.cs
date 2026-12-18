@@ -12,8 +12,8 @@ public interface ISpanSink
 
 /// <summary>
 /// Cuts lines and ellipses into spans of whole pixels for anything that can fill a rectangle. <see cref="RgbaImage"/>
-/// draws its lines and ellipses through these walks, and DIR.Lib's <c>Renderer</c> draws through them where a backend
-/// has no drawing of its own, so each shape has one implementation. Nothing here is anti-aliased, and a walk only cuts:
+/// draws its lines and ellipses through these walks, and from DIR.Lib 14.2 DIR.Lib's <c>Renderer</c> can draw through them
+/// where a backend has no drawing of its own, so each shape can have one implementation. Nothing here is anti-aliased, and a walk only cuts:
 /// clipping, colour and blending are the sink's.
 /// </summary>
 /// <remarks>
