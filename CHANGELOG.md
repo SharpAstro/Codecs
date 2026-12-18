@@ -2,7 +2,7 @@
 
 Release notes for the whole family: every package in this repo (the `SharpAstro.Codecs` facade plus
 `SharpAstro.Tiff` / `.Png` / `.Exif` / `.Color.Icc` / `.Jpeg` / `.Jpeg.GainMap` / `.Jxr` / `.Exr` /
-`.Jxl` / `.Jbig2` / `.Jpeg2000` / `.Webp` / `.Radiance` / `.Pnm` / `.Tga` / `.Bmp` / `.Gif` / `.Heif` / `.Vector` / `.Svg`) ships at the same `Major.Minor` with a shared run-number patch, so one section
+`.Jxl` / `.Jbig2` / `.Jpeg2000` / `.Webp` / `.Radiance` / `.Pnm` / `.Tga` / `.Bmp` / `.Gif` / `.Heif` / `.Vector` / `.Svg` / `.Raster`) ships at the same `Major.Minor` with a shared run-number patch, so one section
 covers them all.
 
 The number itself lives in exactly one place, `<VersionMajorMinor>` in `Directory.Build.props`; CI
@@ -13,6 +13,23 @@ This file was created at 3.10 by migrating the note trail out of the two comment
 it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose above a variable that no
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
+
+## 3.46
+
+**New package `SharpAstro.Raster`: a CPU RGBA drawing surface and an anti-aliased polygon rasteriser, moved out of DIR.Lib (Codecs #121).**
+It holds `RgbaImage`, `RGBAColor32`, `ContentTransform` (with `Rotation90`), `CoverageMask` and `PolygonRasterizer`, taken from SharpAstro/DIR.Lib
+commit `2486c72031f8d2f8595109a621f6cd8c713944b8` (branch `perf/coverage-own-pixels`, PR #431, still open when this was cut) with the code unchanged,
+so every pixel is the same; only the namespace and the doc references to types that stay in DIR.Lib (`Renderer{TSurface}`, `RectInt`) changed.
+
+- **Namespace `SharpAstro.Raster`, no type forwarding** from DIR.Lib: its consumers change their `using`s (SharpAstro/DIR.Lib#432).
+- **One reference, `SharpAstro.Vector`**, the one departure from the issue's "zero dependencies": `RGBAColor32` converts implicitly to and from
+  `SharpAstro.VectorGraphics.Rgba32`, and C# cannot declare that conversion outside the two types. Vector itself has none.
+- **Made public for DIR.Lib:** `RgbaImage.BlendCoverageRow`, the only internal member of the five types, which DIR.Lib's renderer calls.
+- **Not here:** fonts, UI, decoders, the facade; drawing a `SharpAstro.Vector` scene is a follow-up. `RasterImage` (decoded) and `RgbaImage` (mutable) stay apart, with no conversion method.
+- **Tests moved** into `SharpAstro.Codecs.Tests` with unchanged assertions: `ContentTransformTests`, `CoverageSweepEquivalenceTests`, `PolygonRasterizerTests`,
+  `RGBAColor32Tests` (plus a colour-to-`Rgba32`-and-back case), `RgbaImageTests`, `RgbaImageContentTransformTests`. Three cases of the last
+  (`ARefusedTransform_LeavesTheRendererUnchanged`, `Renderer_TurnsTheWholeFrame`, `DrawImage_OnAContentMappedSurface_...`) drive DIR.Lib's `RgbaImageRenderer` and stay in DIR.Lib.
+- **Name clash:** no consumer in Codecs, DIR.Lib, Fonts.Lib or tianwen uses a type named `Raster` in a way the namespace breaks.
 
 ## 3.45
 

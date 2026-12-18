@@ -31,6 +31,8 @@ See **[CODECS.md](CODECS.md)** for the full per-package matrix, what each codec 
 support, and how to pick the right one. A bundled **sRGB ICC** profile ships in
 `SharpAstro.Color.Icc` for embedding.
 
+**`SharpAstro.Raster`** (3.46) is a CPU RGBA drawing surface (`RgbaImage`) and an anti-aliased polygon rasteriser, for software renderers; it has no fonts, no UI and no decoders, and is not part of the facade.
+
 **SVG is read, not rasterised.** `SharpAstro.Svg` resolves an SVG document into a `SharpAstro.Vector` scene
 (paths, fills, strokes, gradients and patterns, clips and masks, images carried as files) and leaves drawing to the caller, so it is not part of
 the facade. See [`roadmap/svg.md`](roadmap/svg.md) for what it reads so far.
