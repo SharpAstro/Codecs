@@ -491,7 +491,7 @@ public static partial class Jpeg2000Decoder
             {
                 for (int i = 0, o = c; i < pixels; i++, o += count)
                 {
-                    output[o] = (ushort)Math.Clamp(plane[i] + shift, 0, maximum);
+                    output[o] = (ushort)PixelLevel.Level(plane[i], shift, maximum);
                 }
             }
             else if (reals[c] is { } real)
@@ -541,7 +541,6 @@ public static partial class Jpeg2000Decoder
 
         Span<ushort> narrowed = stackalloc ushort[block];
         var shiftVector = new Vector<float>(shift);
-        var lower = Vector<float>.Zero;
         var upper = new Vector<float>(maximum);
         var width = Vector<float>.Count;
 
@@ -560,9 +559,8 @@ public static partial class Jpeg2000Decoder
         }
 
         for (; i < n; i++, o += components)
-            output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
+            output[o] = (ushort)PixelLevel.Level(real[i], shift, maximum);
 
-        Vector<float> Clamp(Vector<float> samples) =>
-            Vector.Max(Vector.Min(Vector.Round(samples, MidpointRounding.ToEven) + shiftVector, upper), lower);
+        Vector<float> Clamp(Vector<float> samples) => PixelLevel.Level(samples, shiftVector, upper);
     }
 }

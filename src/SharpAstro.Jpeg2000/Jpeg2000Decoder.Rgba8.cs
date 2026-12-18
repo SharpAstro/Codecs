@@ -165,8 +165,8 @@ public static partial class Jpeg2000Decoder
                     .StoreUnsafe(ref o, (nuint)i);
             }
 
-            Vector<uint> Level(Vector<float> samples) => Vector.ConvertToUInt32(
-                Vector.Max(Vector.Min(Vector.Round(samples, MidpointRounding.ToEven) + shiftVector, upper), Vector<float>.Zero));
+            Vector<uint> Level(Vector<float> samples) =>
+                Vector.ConvertToUInt32(PixelLevel.Level(samples, shiftVector, upper));
         }
 
         for (; i < output.Length / 4; i++)
@@ -211,7 +211,7 @@ public static partial class Jpeg2000Decoder
             }
 
             Vector<uint> Level(Vector<int> samples) =>
-                Vector.AsVectorUInt32(Vector.Max(Vector.Min(samples + shiftVector, upper), Vector<int>.Zero));
+                Vector.AsVectorUInt32(PixelLevel.Level(samples, shiftVector, upper));
         }
 
         for (; i < output.Length / 4; i++)
@@ -238,9 +238,8 @@ public static partial class Jpeg2000Decoder
 
             for (; i <= words.Length - Vector<float>.Count; i += Vector<float>.Count)
             {
-                var level = Vector.ConvertToUInt32(Vector.Max(
-                    Vector.Min(Vector.Round(Vector.LoadUnsafe(ref p, (nuint)i), MidpointRounding.ToEven) + shiftVector, upper),
-                    Vector<float>.Zero));
+                var level = Vector.ConvertToUInt32(
+                    PixelLevel.Level(Vector.LoadUnsafe(ref p, (nuint)i), shiftVector, upper));
                 Gray(level, alpha).StoreUnsafe(ref o, (nuint)i);
             }
         }
@@ -263,7 +262,7 @@ public static partial class Jpeg2000Decoder
             for (; i <= words.Length - Vector<int>.Count; i += Vector<int>.Count)
             {
                 var level = Vector.AsVectorUInt32(
-                    Vector.Max(Vector.Min(Vector.LoadUnsafe(ref p, (nuint)i) + shiftVector, upper), Vector<int>.Zero));
+                    PixelLevel.Level(Vector.LoadUnsafe(ref p, (nuint)i), shiftVector, upper));
                 Gray(level, alpha).StoreUnsafe(ref o, (nuint)i);
             }
         }
@@ -283,8 +282,8 @@ public static partial class Jpeg2000Decoder
 
     /// <summary><see cref="ConvertRealScalar"/>'s round, shift and clamp of one 9/7 sample.</summary>
     private static byte Level(float sample, int shift, int maximum) =>
-        (byte)Math.Clamp(MathF.Round(sample) + shift, 0f, maximum);
+        (byte)PixelLevel.Level(sample, shift, maximum);
 
     /// <summary><see cref="LevelShift"/>'s shift and clamp of one 5/3 sample.</summary>
-    private static byte Level(int sample, int shift, int maximum) => (byte)Math.Clamp(sample + shift, 0, maximum);
+    private static byte Level(int sample, int shift, int maximum) => (byte)PixelLevel.Level(sample, shift, maximum);
 }
