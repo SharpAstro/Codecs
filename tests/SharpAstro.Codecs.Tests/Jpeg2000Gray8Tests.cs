@@ -150,8 +150,10 @@ public sealed class Jpeg2000Gray8Tests
 
         direct.ShouldNotBeNull();
         direct.Gray.ShouldBe(bytes);
-        // The interleaved ushort[] is two bytes a pixel, and the byte conversion of it is another array.
-        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo(2L * samples.Width * samples.Height);
+        // The interleaved ushort[] is two bytes a pixel, and the byte conversion of it is another array. The slack
+        // covers the few dozen bytes of object headers and records that differ between the two paths: with none, the
+        // bound is met or missed by the header sizes alone (the CMYK twin missed by 16 bytes).
+        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo(2L * samples.Width * samples.Height - 256);
     }
 
     private static readonly int[] Lengths = [1, 3, 7, 8, 9, 15, 16, 17, 31, 33, 64, 1000];
