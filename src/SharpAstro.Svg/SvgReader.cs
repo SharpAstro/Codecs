@@ -90,6 +90,17 @@ public static class SvgReader
         return Read(xml, options);
     }
 
+    /// <summary>As <see cref="Parse(string, SvgReadOptions?)"/>, also filling <paramref name="counts"/> with the work done, even when the read is refused.</summary>
+    internal static SvgDocument Parse(string svg, SvgReadOptions? options, SvgReadCounts counts)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
+        ArgumentNullException.ThrowIfNull(counts);
+        options ??= SvgReadOptions.Default;
+        using var text = new StringReader(svg);
+        using XmlReader xml = XmlReader.Create(text, Settings(options));
+        return Read(xml, options, counts);
+    }
+
     private static XmlReaderSettings Settings(SvgReadOptions options)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxCharacters, 1);
@@ -117,7 +128,7 @@ public static class SvgReader
         };
     }
 
-    private static SvgDocument Read(XmlReader xml, SvgReadOptions options)
+    private static SvgDocument Read(XmlReader xml, SvgReadOptions options, SvgReadCounts? counts = null)
     {
         SvgTree tree;
         try
@@ -128,7 +139,7 @@ public static class SvgReader
         {
             throw new InvalidDataException($"The SVG is not XML this reader accepts: {e.Message}", e);
         }
-        return new SvgSceneBuilder(options, tree).Build();
+        return new SvgSceneBuilder(options, tree, counts).Build();
     }
 
     /// <summary>

@@ -129,7 +129,7 @@ internal sealed class SvgTextLines(TextDecorations kinds, in SvgStyle style)
 /// Walks the element tree and emits the scene: styles cascaded, transforms multiplied out, shapes turned into paths,
 /// <c>use</c> followed and paint servers resolved against the shape that uses them.
 /// </summary>
-internal sealed partial class SvgSceneBuilder(SvgReadOptions options, SvgTree tree)
+internal sealed partial class SvgSceneBuilder(SvgReadOptions options, SvgTree tree, SvgReadCounts? counts = null)
 {
     /// <summary>The properties read from presentation attributes, style sheets and <c>style</c>.</summary>
     private static readonly FrozenSet<string> Properties = FrozenSet.ToFrozenSet(
@@ -156,7 +156,7 @@ internal sealed partial class SvgSceneBuilder(SvgReadOptions options, SvgTree tr
     private readonly PathBuilder _builder = new();
     private VectorFill? _lastFill;
     private VectorStroke? _lastStroke;
-    private long _verbs, _visits;
+    private long _verbs, _visits, _walked;
 
     /// <summary>What the root inherits: the initial values, with the colour and custom properties the caller's surroundings give.</summary>
     private readonly SvgStyle _initial = SvgStyle.Initial with
@@ -172,6 +172,24 @@ internal sealed partial class SvgSceneBuilder(SvgReadOptions options, SvgTree tr
     private int _paintDepth;
 
     public SvgDocument Build()
+    {
+        try
+        {
+            return BuildCore();
+        }
+        finally
+        {
+            // Filled also when a limit refused the read: the tests bound the work done, not the time it took.
+            if (counts is not null)
+            {
+                counts.ElementsWalked = _walked;
+                counts.ElementsCharged = _visits;
+                counts.CharactersSubstituted = options.MaxCharacters - _substitution;
+            }
+        }
+    }
+
+    private SvgDocument BuildCore()
     {
         SvgElement root = tree.Root;
         if (tree.ExternalEntities) Issue(SvgIssueKind.Unsupported, "an entity kept in another file");
@@ -351,6 +369,7 @@ internal sealed partial class SvgSceneBuilder(SvgReadOptions options, SvgTree tr
     /// </summary>
     private void Charge(int depth)
     {
+        _walked++;
         if (++_visits > options.MaxElements)
         {
             throw new InvalidDataException($"The SVG draws more than {options.MaxElements} elements once its use elements are followed.");
