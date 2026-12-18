@@ -45,7 +45,7 @@ internal static class InverseWavelet
     /// levels: all of them for the full image, fewer for a reduced one.
     /// </summary>
     /// <returns>The samples, row-major over that resolution level's bounds.</returns>
-    public static int[] Reconstruct(TileComponent tile, int resolutions, DecodeArrays? arrays = null)
+    public static int[] Reconstruct(TileComponent tile, int resolutions, FreeList<int>? free = null)
     {
         // Resolution 0 is the LL band verbatim — for a codestream with no
         // decomposition at all, this is the whole answer.
@@ -53,7 +53,7 @@ internal static class InverseWavelet
         if (resolutions == 1) return (int[])lowPass.Coefficients.Clone();
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
-        var (result, other) = Buffers<int>(tile, resolutions, arrays);
+        var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
         lowPass.Coefficients.CopyTo(current, 0);
         var currentBounds = lowPass.Bounds;
@@ -71,7 +71,7 @@ internal static class InverseWavelet
             currentBounds = resolution.Bounds;
         }
 
-        arrays?.Return(other);
+        free?.Return(other);
         return result;
     }
 
@@ -86,13 +86,13 @@ internal static class InverseWavelet
     /// </para>
     /// </summary>
     /// <returns>The samples, row-major over that resolution level's bounds, before rounding.</returns>
-    public static float[] ReconstructIrreversible(TileComponent tile, int resolutions, DecodeArrays? arrays = null)
+    public static float[] ReconstructIrreversible(TileComponent tile, int resolutions, FreeList<float>? free = null)
     {
         var lowPass = tile.Resolutions[0].Bands[0];
         if (resolutions == 1) return (float[])lowPass.Values.Clone();
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
-        var (result, other) = Buffers<float>(tile, resolutions, arrays);
+        var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
         lowPass.Values.CopyTo(current, 0);
         var currentBounds = lowPass.Bounds;
@@ -108,7 +108,7 @@ internal static class InverseWavelet
             currentBounds = resolution.Bounds;
         }
 
-        arrays?.Return(other);
+        free?.Return(other);
         return result;
     }
 
@@ -120,14 +120,14 @@ internal static class InverseWavelet
     /// </summary>
     /// <summary>
     /// The level's output and its spare: the result is the component's samples and outlives the decode; the spare is
-    /// needed only while the levels run, so it comes from the decode's <paramref name="arrays"/> when there are any
+    /// needed only while the levels run, so it comes from the decode's <paramref name="free"/> list when there is one
     /// (the next component of the same size takes it again) and is handed back at the end.
     /// </summary>
-    private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions, DecodeArrays? arrays)
+    private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions, FreeList<T>? free)
     {
         var spare = Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area);
         return (Allocate<T>(tile.Resolutions[resolutions - 1].Bounds.Area),
-                arrays?.Rent<T>(checked((int)spare), zeroed: Level < 5) ?? Allocate<T>(spare));
+                free?.Rent(checked((int)spare), zeroed: Level < 5) ?? Allocate<T>(spare));
     }
 
     /// <summary>

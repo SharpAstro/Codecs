@@ -352,8 +352,8 @@ public static partial class Jpeg2000Decoder
 
             var decodedBounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
             budget.Charge(decodedBounds.Width, decodedBounds.Height);
-            if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions, arrays);
-            else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions, arrays);
+            if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions, arrays?.Reals);
+            else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions, arrays?.Integers);
             if (arrays is not null) GiveBackBandArrays(tile, arrays);
             if (stats is not null)
             {
@@ -398,8 +398,8 @@ public static partial class Jpeg2000Decoder
             foreach (var band in tile.Resolutions[r].Bands)
             {
                 var area = checked((int)band.Bounds.Area);
-                if (band.Irreversible) band.Values = arrays.Rent<float>(area, zeroed: true);
-                else band.Coefficients = arrays.Rent<int>(area, zeroed: true);
+                if (band.Irreversible) band.Values = arrays.Reals.Rent(area, zeroed: true);
+                else band.Coefficients = arrays.Integers.Rent(area, zeroed: true);
             }
         }
     }
@@ -411,8 +411,8 @@ public static partial class Jpeg2000Decoder
         {
             foreach (var band in tile.Resolutions[r].Bands)
             {
-                arrays.Return(band.Values);
-                arrays.Return(band.Coefficients);
+                arrays.Reals.Return(band.Values);
+                arrays.Integers.Return(band.Coefficients);
                 band.Values = [];
                 band.Coefficients = [];
             }
