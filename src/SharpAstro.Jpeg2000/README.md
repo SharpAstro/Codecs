@@ -32,6 +32,25 @@ if (Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1) is { } rgba)
 if (Jpeg2000Decoder.DecodeGray8(jp2, reduce: 1) is { } mask)
     Apply(mask.Gray, mask.Width, mask.Height);
 
+// For CMYK: four 8-bit components straight to four bytes a pixel in codestream order, as coded (null for anything
+// else). No inversion or colour conversion: that is the caller's (the PDF's /ColorSpace or the JP2 colr box says
+// what the components mean). Four bytes a pixel is RGBA's size, so convert in place, with no second array.
+if (Jpeg2000Decoder.DecodeCmyk8(jp2, reduce: 1) is { } cmyk)
+{
+    var pixels = cmyk.Cmyk;
+    for (var i = 0; i < pixels.Length; i += 4)
+    {
+        var k = pixels[i + 3];
+        // Simple conversion; use a profile-based one for real colour.
+        var r = (byte)(pixels[i] * k / 255);
+        var g = (byte)(pixels[i + 1] * k / 255);
+        var b = (byte)(pixels[i + 2] * k / 255);
+        (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = (r, g, b, 255);
+    }
+
+    Upload(pixels, cmyk.Width, cmyk.Height);
+}
+
 // Many decodes on one thread: one scratch keeps the planes and band arrays, so a repeat of a size allocates
 // about its RGBA alone. One per thread; RetainedBytes says what it holds, Release() drops it.
 var scratch = new Jpeg2000Scratch(maxRetainedBytes: 256L << 20);
