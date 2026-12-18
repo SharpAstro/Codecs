@@ -272,7 +272,7 @@ public class RgbaImageDrawingTests
     public void AStrokeOfThree_IsThreePixelsWideAcrossTheMiddle()
     {
         // A circle in [10, 30), radius 10, centre 20. The stroke is centred on the edge, a pixel and a half either side
-        // of it, so the middle row takes the pixels whose centres are 8.5 to 11.5 from the centre: 9 to 11 and 28 to 30.
+        // of it, so the middle row takes the pixels whose centres are from 8.5 up to 11.5 from the centre: 9 to 11 and 28 to 30.
         var image = new RgbaImage(40, 40);
         image.DrawEllipse(10, 10, 30, 30, Opaque, 3f);
         Assert.Equal([9, 10, 11, 28, 29, 30], Lit(image).Where(p => p.Y == 20).Select(p => p.X).ToArray());
@@ -379,7 +379,7 @@ public class RgbaImageDrawingTests
     [Fact]
     public void AThinEllipseInASixBySixBox_IsSixteenPixelsInsideTheBox()
     {
-        // Centre (3, 3), radius 3, stroke 1: the pixels whose centres lie within 3.5 of the centre and not within 2.5.
+        // Centre (3, 3), radius 3, stroke 1: the pixels whose centres lie less than 3.5 from the centre and not less than 2.5.
         // Rows 0 and 5 (centres 2.5 from the middle) take columns 1 to 4; rows 1 to 4 take columns 0 and 5.
         var image = new RgbaImage(8, 8);
         image.DrawEllipse(0, 0, 6, 6, Opaque);
@@ -395,8 +395,8 @@ public class RgbaImageDrawingTests
     [Fact]
     public void AThickEllipseOfStrokeThreeInASixBySixBox_IsTheRingBetweenFourAndAHalfAndOneAndAHalf()
     {
-        // Box (2, 2, 8, 8): centre (5, 5), radius 3, stroke 3: the pixels whose centres lie within 4.5 of the centre and
-        // not within 1.5, half the stroke either side of the edge. Rows 1 and 8 take columns 2 to 7; rows 2, 3, 6 and 7
+        // Box (2, 2, 8, 8): centre (5, 5), radius 3, stroke 3: the pixels whose centres lie less than 4.5 from the centre and
+        // not less than 1.5, half the stroke either side of the edge. Rows 1 and 8 take columns 2 to 7; rows 2, 3, 6 and 7
         // columns 1 to 8; rows 4 and 5 columns 1 to 3 and 6 to 8.
         var image = new RgbaImage(10, 10);
         image.DrawEllipse(2, 2, 8, 8, Opaque, 3f);
@@ -577,10 +577,10 @@ public class RgbaImageDrawingTests
         }
 
         // The ellipses, since 4.4, by the rule a pixel at a time: a pixel is in the ellipse inscribed in [x0, x1) x [y0, y1)
-        // when its centre is. In doubled coordinates, where the box's centre is x0 + x1, its half width x1 - x0 and a pixel's
+        // when its centre is inside it, a centre on the edge being outside. In doubled coordinates, where the box's centre is x0 + x1, its half width x1 - x0 and a pixel's
         // centre 2x + 1, the test is exact integer arithmetic.
         private static bool Inside(long p, long q, long a, long b) =>
-            a > 0 && b > 0 && (Int128)p * p * b * b + (Int128)q * q * a * a <= (Int128)a * a * b * b;
+            a > 0 && b > 0 && (Int128)p * p * b * b + (Int128)q * q * a * a < (Int128)a * a * b * b;
 
         public void FillEllipse(int x0, int y0, int x1, int y1, RGBAColor32 fillColor)
         {

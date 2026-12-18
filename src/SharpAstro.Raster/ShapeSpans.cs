@@ -23,7 +23,7 @@ public interface ISpanSink
 /// axis-aligned line one span, a short diagonal (under 200 px) Bresenham with a square of the thickness at each step, a
 /// longer one a rotated quad filled a row at a time.</para>
 /// <para><b>Ellipses follow one rule:</b> a pixel is in the ellipse inscribed in [x0, x1) x [y0, y1) when its centre
-/// is. It is worked in doubled coordinates, where the box's centre is x0 + x1, its half width x1 - x0 and a pixel's
+/// is inside it; a centre on the edge is outside, so a fill and a 1 px outline stay inside the box. It is worked in doubled coordinates, where the box's centre is x0 + x1, its half width x1 - x0 and a pixel's
 /// centre 2x + 1, so the test is exact integer arithmetic and every ellipse is its own mirror image about its box's
 /// centre. An outline is the ellipse grown by half its stroke less the ellipse shrunk by half of it, so the stroke is
 /// centred on the edge, and a fill of the shrunk ellipse and the outline together are exactly a fill of the grown one.
@@ -150,7 +150,7 @@ public static class ShapeSpans
 
     /// <summary>
     /// The ellipse inscribed in the half-open box [<paramref name="x0"/>, <paramref name="x1"/>) x
-    /// [<paramref name="y0"/>, <paramref name="y1"/>), filled: the pixels whose centres are inside it, one span a row.
+    /// [<paramref name="y0"/>, <paramref name="y1"/>), filled: the pixels whose centres are inside it (not on its edge), one span a row.
     /// An empty box (<paramref name="x1"/> at or left of <paramref name="x0"/>, or likewise for y) gives nothing.
     /// </summary>
     public static void FilledEllipse<TSink>(int x0, int y0, int x1, int y1, ref TSink sink)
@@ -171,8 +171,9 @@ public static class ShapeSpans
     /// <summary>
     /// The outline of the ellipse inscribed in the half-open box [<paramref name="x0"/>, <paramref name="x1"/>) x
     /// [<paramref name="y0"/>, <paramref name="y1"/>), <paramref name="strokeWidth"/> pixels wide (truncated to a whole
-    /// number, at least 1) and centred on the ellipse's edge: the pixels whose centres are in the ellipse grown by half
-    /// the stroke and not in the one shrunk by half of it. A stroke wider than 1 reaches past the box by half of itself.
+    /// number, at least 1) and centred on the ellipse's edge: the pixels whose centres are inside the ellipse grown by
+    /// half the stroke and not inside the one shrunk by half of it (a centre on an edge is not inside). A stroke of 1 stays
+    /// inside the box; a wider one reaches past it by half of itself.
     /// The corners may come in either order; a box under 2 px in either direction gives nothing.
     /// </summary>
     public static void EllipseOutline<TSink>(int x0, int y0, int x1, int y1, float strokeWidth, ref TSink sink)
@@ -212,21 +213,21 @@ public static class ShapeSpans
     /// <summary>
     /// How far a row of an ellipse reaches, in doubled coordinates: the largest offset <c>p</c> from the box's centre
     /// that a pixel centre can have (the parity of <paramref name="s"/> + 1, since a centre is 2x + 1 - s) with
-    /// (p / a)^2 + (q / b)^2 at most 1, for the doubled half width <paramref name="a"/>, half height
+    /// (p / a)^2 + (q / b)^2 below 1 (on the edge is outside), for the doubled half width <paramref name="a"/>, half height
     /// <paramref name="b"/> and row offset <paramref name="q"/>. The row's pixels in the ellipse are those whose offsets
     /// lie in [-p, p]. -1 when there are none, or the ellipse has no width or height.
     /// </summary>
     private static long Reach(long a, long b, long q, long s)
     {
-        if (a <= 0 || b <= 0 || Math.Abs(q) > b) return -1;
+        if (a <= 0 || b <= 0 || Math.Abs(q) >= b) return -1;
 
-        // p^2 b^2 <= a^2 (b^2 - q^2), exactly: 128 bits, as the products of two doubled box sizes can pass 64.
+        // p^2 b^2 < a^2 (b^2 - q^2), exactly: 128 bits, as the products of two doubled box sizes can pass 64.
         var bb = (Int128)b * b;
         var limit = (Int128)a * a * (bb - ((Int128)q * q));
         var ratio = (double)q / b;
         var p = (long)Math.Floor(a * Math.Sqrt(Math.Max(0, 1 - (ratio * ratio))));
-        while (p > 0 && (Int128)p * p * bb > limit) p--;
-        while ((Int128)(p + 1) * (p + 1) * bb <= limit) p++;
+        while (p > 0 && (Int128)p * p * bb >= limit) p--;
+        while ((Int128)(p + 1) * (p + 1) * bb < limit) p++;
 
         // A pixel centre's offset has the parity of s + 1; the largest of that parity at or under p.
         if (((p + s + 1) & 1) != 0) p--;
