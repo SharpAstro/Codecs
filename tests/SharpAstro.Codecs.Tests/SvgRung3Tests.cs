@@ -623,7 +623,7 @@ public sealed class SvgRung3Tests
         string body = $"<defs>{defs}</defs><rect width=\"50\" height=\"50\" fill=\"url(#p40)\"/>";
         body.Length.ShouldBeLessThan(8_000);
         var counts = new SvgReadCounts();
-        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), null, counts)).Message.ShouldContain("elements");
+        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), null, counts)).Message.ShouldContain($"more than {SvgReadOptions.Default.MaxElements} elements");
         // The charge is what stopped it: the cached tiles' weights add up past the limit.
         counts.ElementsCharged.ShouldBeGreaterThan(SvgReadOptions.Default.MaxElements);
         // Each pattern is worked out once, so nothing walks the 2^40 leaves: the walk is the document itself, a few
@@ -662,9 +662,11 @@ public sealed class SvgRung3Tests
             body = $"<defs>{defs}</defs><rect width=\"9\" height=\"9\" {property}=\"url(#m30)\"/>";
         }
         var counts = new SvgReadCounts();
-        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), Small, counts)).Message.ShouldContain("elements");
+        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), Small, counts)).Message.ShouldContain($"more than {Small.MaxElements} elements");
         // The charge that goes over the limit is the last one walked.
         counts.ElementsWalked.ShouldBeLessThanOrEqualTo(Small.MaxElements + 1L);
+        // No patterns here, so the element charge alone refused it, and it was charged past the limit.
+        counts.ElementsCharged.ShouldBeGreaterThan(Small.MaxElements);
     }
 
     [Fact]
