@@ -14,6 +14,42 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.2
+
+**JPEG 2000: a decode's large arrays kept for the next (`Jpeg2000Scratch`).** Additive; no pixel changes.
+
+- **`Jpeg2000Decoder.DecodeRgba8(data, reduce, scratch)` and `Decode(data, reduce, scratch)`** take a `Jpeg2000Scratch`
+  the caller owns, one per thread. A decode takes its wavelet planes, band arrays and spare buffer from it and leaves
+  them there when it ends, so a later decode of a size it has seen, or a little smaller, allocates about the RGBA it
+  returns. Everything a 3-component 9/7 decode allocates beyond its output is scratch, about 17 bytes a pixel against
+  the RGBA's 4, all of it on the large object heap.
+- **An array serves a request of its length or up to a quarter shorter**, the shortest that fits. So the pages of a
+  scan, a few percent apart in size, share one set, and an array never holds more than a quarter beyond its use. For
+  that, every reader of a band or a plane now takes the image's count of samples (its bounds' area), never the
+  array's length: the level shift, the RGBA writer, both colour transforms and the LL copies.
+- **What it keeps between decodes is at most its `maxRetainedBytes`**, trimmed oldest first when a decode ends, never
+  during one. `RetainedBytes` says how much it holds (count it in a memory budget), and `Release()` drops it all.
+  `Release()` may be called from any thread at any time: a decode holding the scratch empties it as it ends, and a
+  decode that starts during a release runs without it. Two decodes on one scratch is a caller bug and throws
+  `InvalidOperationException`.
+- Within one decode nothing changes: without a scratch the free lists are the decode's own, as in 4.1.
+
+Measured as 4.1 was: the viewer corpus's Internet Archive scan (six 8-bit RGB 9/7 images: three about 2400 x 4000,
+three about 800 x 1300), all six decoded to RGBA 30 rounds in one process over 300 MB of small live objects, two
+processes each, alternating. Allocation and collection counts do not depend on machine load; the times do.
+
+| Per round | 4.1 `DecodeRgba8` | 4.2, one scratch of 256 MB | 4.2, one scratch, no limit |
+|---|---|---|---|
+| Allocated | 645 MB | **126 MB** (the RGBA) | 126 MB |
+| Gen-2 collections, 30 rounds | 64, 59 | **11, 12** | 5, 4 |
+| CPU | 410, 404 ms | **224, 232 ms** | 247, 247 ms |
+| What the scratch holds | none | 218 MB | 519 MB |
+| Peak working set | 917, 966 MB | 1,446, 1,481 MB | 2,147, 2,430 MB |
+
+The peak working set rises by more than the scratch holds: with a fifth of the collections, the RGBA a caller drops
+waits longer to be collected. A first version matched arrays by exact length, and at 256 MB it saved nothing on this
+run (645 MB a round): six sizes in turn, each evicted before it came back. Hence the quarter.
+
 ## 4.1
 
 **JPEG 2000 straight to RGBA, with a little over half the allocation.** Additive; no pixel changes.

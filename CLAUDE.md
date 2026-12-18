@@ -784,6 +784,12 @@ allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things t
   (1,134 to 645 MB a round), gen-2 collections 88 to 49, CPU a round about 500 to 290 ms. **Measure a decode change by bytes
   allocated and collections over many decodes with a live heap**, not by one decode's time; counts do not move with machine load.
   What a 3-component 9/7 decode still allocates is ~21 bytes a pixel: three result planes, one component's bands, the spare, the RGBA.
+  **4.2's `Jpeg2000Scratch` keeps all but the RGBA across a caller's decodes** (the same lists, owned by the caller, one per thread):
+  the result planes are rented from them too, given back once written out, and the lists are trimmed to the scratch's limit (oldest
+  first) when a decode ends, never during it. An array serves a request up to a quarter shorter than itself, so **every reader of a band
+  or plane takes the image's count (its bounds' area), never `.Length`**: a loop to `.Length` would read past the image into another
+  image's samples. A repeat of a size, or of one a little smaller, allocates ~4 bytes a pixel. `Release()` may come from any thread: a decode holding the scratch empties it as it ends, and a decode starting during a
+  release runs without it. Two decodes on one scratch is a caller bug and throws.
 
 ### Registered with the facade in 3.16
 
