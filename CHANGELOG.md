@@ -14,6 +14,34 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.4
+
+**Raster: an ellipse's pixels are those whose centres are inside it, and one span walk for lines and ellipses.**
+Additive in API; the ellipses' pixels move (they were half a pixel off their own docs). Lines do not move.
+
+- **`ShapeSpans`** cuts a line (`Line`), a filled ellipse (`FilledEllipse`) or an ellipse outline (`EllipseOutline`)
+  into spans of whole pixels and hands each to an **`ISpanSink`** (`Fill(x0, y0, x1, y1)`, half-open, never empty),
+  passed by `ref` so a struct sink costs no allocation and no interface call. `RgbaImage` draws its lines and ellipses
+  through them, and DIR.Lib's `Renderer` can draw its defaults through them instead of keeping a second copy of the
+  same code. The line walk is DIR.Lib's line code unchanged; `RgbaImageDrawingTests` still holds it to the reference
+  transcription byte for byte.
+- **The ellipses follow one rule:** a pixel is in the ellipse inscribed in `[x0, x1) x [y0, y1)` when its centre is,
+  and an outline of stroke `w` (truncated to a whole number, at least 1) is the ellipse grown by `w/2` less the one
+  shrunk by `w/2`. It is worked in doubled integer coordinates, so it is exact and every ellipse is its own mirror
+  image about its box's centre. What the code from DIR.Lib did instead:
+  - `FillEllipse` tested a pixel's left edge, not its centre, across the row (its rows were sampled at the centre), so
+    a fill sat half a pixel right: a 10 x 10 dot lost part of its left column and gained pixels on its right.
+  - The 1 px outline walked around an integer centre, so on an even box it reached one column and one row past the
+    box and was lopsided, and it drew eight pixels twice, which a translucent colour showed as darker spots.
+  - The thick ring was lopsided on an odd box, and an odd stroke drew a pixel thin (a stroke of 3 was 2 wide).
+- Unchanged: a box under 2 px draws no outline, an empty box no fill, and an outline's corners may come in either
+  order. A consumer's captures move wherever it draws an ellipse on an `RgbaImage` (DIR.Lib's CPU renderer, the
+  plate-solve annotation and focus charts of TianWen.Lib).
+- Tests: the reference applies the rule a pixel at a time, and apart from it every ellipse must mirror about its box's
+  centre, a fill or a 1 px outline must stay in its box, a translucent one must blend each pixel once and a stroke of 3
+  must be 3 wide; those failed on 4.3 first. `ShapeSpansTests` holds what a sink is given: no empty span, a filled row
+  one span and an outline row at most two that do not touch, an outline plus the shrunk fill exactly the grown fill.
+
 ## 4.3
 
 **JPEG 2000: a soft mask, four components and the facade's raster straight from the wavelet planes.** Additive; no pixel changes.
