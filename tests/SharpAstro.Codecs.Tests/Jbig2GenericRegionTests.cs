@@ -334,6 +334,88 @@ public sealed class Jbig2GenericRegionTests
         decoded.Height.ShouldBe(4);
     }
 
+    /// <summary>
+    /// The decode slides each row's context along instead of forming it per pixel. Over
+    /// arbitrary coded bytes (which the MQ decoder turns into a busy, noisy bitmap that
+    /// reaches every context) it must decode exactly what the per-pixel
+    /// <see cref="GenericRegionDecoder.Context"/> decodes, for every template, with the AT
+    /// pixels nominal and moved (to cells on the current row, the rows above and off the
+    /// nominal windows), with and without TPGDON, and at widths narrower than a window.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void SlidingContext_DecodesWhatThePerPixelContextDecodes(int template)
+    {
+        sbyte[][] atSets = template == 0
+            ?
+            [
+                GenericRegionDecoder.NominalAt(0).ToArray(),
+                [-1, 0, -4, -1, 5, -2, -7, -3],
+                [4, -1, -2, 0, 0, -1, 1, -2],
+            ]
+            :
+            [
+                GenericRegionDecoder.NominalAt(template).ToArray(),
+                [-1, 0],
+                [-5, -3],
+                [4, -2],
+            ];
+        (int Width, int Height)[] sizes = [(1, 1), (2, 5), (3, 3), (5, 4), (8, 8), (37, 23), (130, 17)];
+        var random = new Random(1234 + template);
+
+        foreach (var at in atSets)
+            foreach (var (width, height) in sizes)
+                foreach (var typicalPrediction in new[] { false, true })
+                {
+                    var coded = new byte[width * height / 4 + 64];
+                    random.NextBytes(coded);
+
+                    var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
+                    var mq = new MqDecoder(coded);
+                    var decoded = GenericRegionDecoder.Decode(
+                        ref mq, contexts, width, height, template, typicalPrediction, at,
+                        Jbig2PixelBudget.Unmetered());
+
+                    var expected = DecodePerPixel(coded, width, height, template, typicalPrediction, at);
+                    decoded.Data.ShouldBe(
+                        expected.Data,
+                        $"template {template}, AT [{string.Join(",", at)}], {width}x{height}, TPGDON {typicalPrediction}");
+                }
+    }
+
+    /// <summary>
+    /// The generic region decode as it was written before the sliding context: every
+    /// pixel's context formed from scratch by <see cref="GenericRegionDecoder.Context"/>.
+    /// </summary>
+    private static Jbig2Bitmap DecodePerPixel(
+        byte[] coded, int width, int height, int template, bool typicalPrediction, sbyte[] at)
+    {
+        var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
+        var mq = new MqDecoder(coded);
+        var bitmap = new Jbig2Bitmap(width, height);
+        var ltp = 0;
+        for (var y = 0; y < height; y++)
+        {
+            if (typicalPrediction)
+            {
+                if (mq.Decode(contexts, GenericRegionDecoder.TypicalPredictionContext(template)) != 0) ltp ^= 1;
+                if (ltp == 1)
+                {
+                    if (y > 0) Array.Copy(bitmap.Data, (y - 1) * width, bitmap.Data, y * width, width);
+                    continue;
+                }
+            }
+
+            for (var x = 0; x < width; x++)
+                bitmap.Data[y * width + x] = (byte)mq.Decode(contexts, GenericRegionDecoder.Context(bitmap, x, y, template, at));
+        }
+
+        return bitmap;
+    }
+
     private static void RoundTrip(Jbig2Bitmap source, int template, bool typicalPrediction, sbyte[] at)
     {
         var coded = Jbig2StreamBuilder.EncodeGenericRegion(source, template, typicalPrediction, at);

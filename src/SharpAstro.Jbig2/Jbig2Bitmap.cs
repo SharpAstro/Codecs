@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 
 namespace SharpAstro.Jbig2;
@@ -131,32 +133,71 @@ internal sealed class Jbig2Bitmap
             var sxEnd = Math.Min(source.Width, Width - x0);
             if (sxEnd <= sxStart) continue;
 
+            var src = source.Data.AsSpan(srcRow + sxStart, sxEnd - sxStart);
+            var dst = Data.AsSpan(dstRow + x0 + sxStart, sxEnd - sxStart);
             switch (op)
             {
-                case CombinationOperator.Or:
-                    for (var sx = sxStart; sx < sxEnd; sx++)
-                        Data[dstRow + x0 + sx] |= source.Data[srcRow + sx];
-                    break;
-                case CombinationOperator.And:
-                    for (var sx = sxStart; sx < sxEnd; sx++)
-                        Data[dstRow + x0 + sx] &= source.Data[srcRow + sx];
-                    break;
-                case CombinationOperator.Xor:
-                    for (var sx = sxStart; sx < sxEnd; sx++)
-                        Data[dstRow + x0 + sx] ^= source.Data[srcRow + sx];
-                    break;
-                case CombinationOperator.Xnor:
-                    for (var sx = sxStart; sx < sxEnd; sx++)
-                    {
-                        ref var d = ref Data[dstRow + x0 + sx];
-                        d = (byte)(1 - (d ^ source.Data[srcRow + sx]));
-                    }
-                    break;
-                default: // Replace
-                    source.Data.AsSpan(srcRow + sxStart, sxEnd - sxStart)
-                               .CopyTo(Data.AsSpan(dstRow + x0 + sxStart));
-                    break;
+                case CombinationOperator.Or: CombineRow<OrPixels>(dst, src); break;
+                case CombinationOperator.And: CombineRow<AndPixels>(dst, src); break;
+                case CombinationOperator.Xor: CombineRow<XorPixels>(dst, src); break;
+                case CombinationOperator.Xnor: CombineRow<XnorPixels>(dst, src); break;
+                default: src.CopyTo(dst); break; // Replace
             }
         }
+    }
+
+    /// <summary>Merges one row span into another, a vector at a time, then pixel by pixel.</summary>
+    private static void CombineRow<TOp>(Span<byte> dst, ReadOnlySpan<byte> src)
+        where TOp : struct, IPixelOperator
+    {
+        ref var d = ref MemoryMarshal.GetReference(dst);
+        ref var s = ref MemoryMarshal.GetReference(src);
+        var length = (nuint)dst.Length;
+        nuint i = 0;
+        if (Vector.IsHardwareAccelerated && length >= (nuint)Vector<byte>.Count)
+        {
+            for (; i <= length - (nuint)Vector<byte>.Count; i += (nuint)Vector<byte>.Count)
+                TOp.Apply(Vector.LoadUnsafe(ref d, i), Vector.LoadUnsafe(ref s, i)).StoreUnsafe(ref d, i);
+        }
+
+        for (; i < length; i++)
+            Unsafe.Add(ref d, i) = TOp.Apply(Unsafe.Add(ref d, i), Unsafe.Add(ref s, i));
+    }
+
+    /// <summary>One combination operator over pixels of 0 or 1, a vector or a pixel at a time.</summary>
+    private interface IPixelOperator
+    {
+        static abstract Vector<byte> Apply(Vector<byte> page, Vector<byte> region);
+
+        static abstract byte Apply(byte page, byte region);
+    }
+
+    private readonly struct OrPixels : IPixelOperator
+    {
+        public static Vector<byte> Apply(Vector<byte> page, Vector<byte> region) => page | region;
+
+        public static byte Apply(byte page, byte region) => (byte)(page | region);
+    }
+
+    private readonly struct AndPixels : IPixelOperator
+    {
+        public static Vector<byte> Apply(Vector<byte> page, Vector<byte> region) => page & region;
+
+        public static byte Apply(byte page, byte region) => (byte)(page & region);
+    }
+
+    private readonly struct XorPixels : IPixelOperator
+    {
+        public static Vector<byte> Apply(Vector<byte> page, Vector<byte> region) => page ^ region;
+
+        public static byte Apply(byte page, byte region) => (byte)(page ^ region);
+    }
+
+    /// <summary>Pixels are 0 or 1, so XNOR's <c>1 - (d ^ s)</c> is <c>(d ^ s) ^ 1</c>.</summary>
+    private readonly struct XnorPixels : IPixelOperator
+    {
+        public static Vector<byte> Apply(Vector<byte> page, Vector<byte> region) => page ^ region ^ Vector<byte>.One;
+
+        public static byte Apply(byte page, byte region) => (byte)(1 - (page ^ region));
     }
 }
