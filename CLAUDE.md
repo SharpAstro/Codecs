@@ -1353,6 +1353,7 @@ Rung 6 (3.40) added blend modes and filters; `roadmap/svg.md` ("What rung 6 sett
   (`LerpTruncated`: t held to 0..1, channels rounded toward zero) are `RGBAColor32`'s now, unchanged, beside the
   UI's `Lerp` (rounded to nearest, t not held). Keep the two interpolations apart: each one's pixels depend on it.
   Do not add a second colour type.
+- **The limit tests bound a read's work, never a clock** (#126): they read through the internal `SvgReadCounts` and pin the default limits, so a loaded machine cannot fail them and a raised or disabled limit does; `tests/mutation/lists/svg-limits.py` holds their mutations.
 
 ## Mutation checks run in CI, on demand
 
