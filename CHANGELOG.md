@@ -21,8 +21,10 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 - **`RGBAColor32` moved into `SharpAstro.Codecs.Abstractions`**, which depends on nothing. Its namespace stays
   `SharpAstro.Raster`, so no source that uses it changes (DIR.Lib, TianWen, Console.Lib, the renderers, pilot:
-  about 4,300 uses). There is no type forward: a binary built against `SharpAstro.Raster` 3.46 that names it must be
-  rebuilt against 4.0. Nothing published did (DIR.Lib#432 and tianwen#2826 were still open).
+  about 4,300 uses). Raster forwards it there (`TypeForwardedTo`), so a binary built against Raster 3.46 that names
+  it, such as DIR.Lib 13.0, still runs with Raster 4.0. **Take Raster and Abstractions at the same major**: a project
+  that has Raster 3.46 beside Abstractions 4.0 sees the type twice (CS0433), as nothing makes NuGet raise Raster
+  when only Abstractions moves.
 - **`SharpAstro.VectorGraphics.Rgba32` is removed**; the scene, SVG and their callers use `RGBAColor32`. The two were
   the same four bytes. What only `Rgba32` had is now `RGBAColor32`'s, with the same results: `Transparent`,
   `WithMultipliedAlpha`, and its interpolation as `LerpTruncated` (t held to 0..1, channels rounded toward zero).

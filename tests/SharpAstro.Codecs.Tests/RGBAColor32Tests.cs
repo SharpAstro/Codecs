@@ -82,4 +82,15 @@ public class RGBAColor32Tests
 
         System.Runtime.InteropServices.MemoryMarshal.AsBytes(colours.AsSpan()).ToArray().ShouldBe([r, g, b, a]);
     }
+
+    [Fact]
+    public void ABinaryBuiltAgainstRaster346_StillFindsItInRaster()
+    {
+        // What DIR.Lib 13.0 (built against Raster 3.46) asks the runtime for: the type in the Raster assembly.
+        // Since 4.0 it lives in Abstractions, and Raster forwards it there.
+        var named = Type.GetType("SharpAstro.Raster.RGBAColor32, SharpAstro.Raster", throwOnError: true);
+
+        named.ShouldBe(typeof(RGBAColor32));
+        typeof(RGBAColor32).Assembly.GetName().Name.ShouldBe("SharpAstro.Codecs.Abstractions");
+    }
 }
