@@ -2,10 +2,11 @@
 # SharpAstro.Jpeg2000's pixel passes: the shared round/shift/clamp (PixelLevel) and DecodeGray8's pass.
 # An entry: (what the bug is, the file, which tests must see it, the text to find exactly once, what to put there).
 # When the code under a bug changes, the run says NOT APPLIED and fails: update the entry, do not delete it.
-FILTER = 'FullyQualifiedName~Jpeg2000Gray8|FullyQualifiedName~Jpeg2000Cmyk8|FullyQualifiedName~Jpeg2000Rgba8|FullyQualifiedName~Jpeg2000ReducedResolution'
+FILTER = 'FullyQualifiedName~Jpeg2000Raster|FullyQualifiedName~Jpeg2000Gray8|FullyQualifiedName~Jpeg2000Cmyk8|FullyQualifiedName~Jpeg2000Rgba8|FullyQualifiedName~Jpeg2000ReducedResolution'
 G = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Gray8.cs'
 C = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Cmyk8.cs'
 L = 'src/SharpAstro.Jpeg2000/PixelLevel.cs'
+R = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Raster.cs'
 M = [
  ('gray8: the scalar tail stops one pixel short', G, 'codecs',
   'for (; i < output.Length; i++) output[i] = (byte)PixelLevel.Level(plane[i], shift, maximum);\n    }\n}',
@@ -34,4 +35,17 @@ M = [
  ('cmyk8: the float scalar tail truncates instead of rounding', C, 'codecs',
   'output[o] = Level(p0[i], shift, maximum);\n            output[o + 1] = Level(p1[i], shift, maximum);\n            output[o + 2] = Level(p2[i], shift, maximum);\n            output[o + 3] = Level(p3[i], shift, maximum);\n        }\n    }\n\n    internal static void CmykFromIntegers',
   'output[o] = Level((float)Math.Truncate(p0[i]), shift, maximum);\n            output[o + 1] = Level((float)Math.Truncate(p1[i]), shift, maximum);\n            output[o + 2] = Level((float)Math.Truncate(p2[i]), shift, maximum);\n            output[o + 3] = Level((float)Math.Truncate(p3[i]), shift, maximum);\n        }\n    }\n\n    internal static void CmykFromIntegers'),
+ ('raster: the + max / 2 is left out of the 8-bit scale', R, 'codecs',
+  '(level * 255 + maximum / 2) / maximum', '(level * 255) / maximum'),
+ ('raster: 16-bit samples are sent through the scale', R, 'codecs',
+  'depth == 16 ? level : (level * 65535L', 'false ? level : (level * 65535L'),
+ ('raster: red and green swapped in the pending-ICT pass', R, 'codecs',
+  'Put(bytes, words, wide, depth, maximum, i * 3, PixelLevel.Level(red, shift, maximum));\n                Put(bytes, words, wide, depth, maximum, i * 3 + 1, PixelLevel.Level(green, shift, maximum));',
+  'Put(bytes, words, wide, depth, maximum, i * 3, PixelLevel.Level(green, shift, maximum));\n                Put(bytes, words, wide, depth, maximum, i * 3 + 1, PixelLevel.Level(red, shift, maximum));'),
+ ('raster: the integer tail stops one pixel short', R, 'codecs',
+  'for (int i = 0, o = c; i < pixels; i++, o += components) Put(bytes, words, wide, depth, maximum, o, PixelLevel.Level(integer[i]',
+  'for (int i = 0, o = c; i < pixels - 1; i++, o += components) Put(bytes, words, wide, depth, maximum, o, PixelLevel.Level(integer[i]'),
+ ('raster: UInt16 is written in the other byte order', R, 'codecs',
+  'words[slot] = (ushort)(depth == 16 ? level : (level * 65535L + maximum / 2) / maximum);',
+  'words[slot] = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness((ushort)(depth == 16 ? level : (level * 65535L + maximum / 2) / maximum));'),
 ]
