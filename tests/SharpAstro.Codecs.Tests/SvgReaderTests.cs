@@ -108,9 +108,9 @@ public sealed class SvgReaderTests
             "<rect width=\"1\" height=\"1\" style=\"&st0;\"/><rect class=\"b\" width=\"2\" height=\"2\"/>&dot;</svg>");
         document.Issues.ShouldBeEmpty();
         document.Scene.Nodes.Length.ShouldBe(3);
-        FillColor(document.Scene.Nodes[0].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0x10, 0x20, 0x30));
-        FillColor(document.Scene.Nodes[1].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 255, 0));
-        FillColor(document.Scene.Nodes[2].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 255, 0));
+        FillColor(document.Scene.Nodes[0].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0x10, 0x20, 0x30));
+        FillColor(document.Scene.Nodes[1].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 255, 0));
+        FillColor(document.Scene.Nodes[2].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 255, 0));
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed class SvgReaderTests
         string small = "<!DOCTYPE svg [<!ENTITY c \"red\">]>" + Wrap("<rect width=\"1\" height=\"1\" fill=\"&c;\"/>");
         Should.Throw<InvalidDataException>(() => SvgReader.Parse(small, new SvgReadOptions { MaxEntityCharacters = 2 }));
         FillColor(SvgReader.Parse(small, new SvgReadOptions { MaxEntityCharacters = 3 }).Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>())
-            .ShouldBe(new Rgba32(255, 0, 0));
+            .ShouldBe(new RGBAColor32(255, 0, 0));
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class SvgReaderTests
         VectorShape shape = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>();
         shape.Id.ShouldBe("prefixed");
         Describe(shape.Path).ShouldBe("M 0 0 L 3 0 L 3 3 L 0 3 Z");
-        FillColor(shape).ShouldBe(new Rgba32(0, 0, 0));
+        FillColor(shape).ShouldBe(new RGBAColor32(0, 0, 0));
         document.Issues.ShouldBeEmpty();
     }
 
@@ -221,8 +221,8 @@ public sealed class SvgReaderTests
         document.Scene.Nodes.ShouldAllBe(node => node is VectorShape);
         document.Scene.Nodes[0].Id.ShouldBe("kept");
         ((VectorShape)document.Scene.Nodes[3]).Stroke!.Join.ShouldBe(LineJoin.Miter);
-        FillColor((VectorShape)document.Scene.Nodes[4]).ShouldBe(new Rgba32(0, 128, 0));
-        FillColor((VectorShape)document.Scene.Nodes[5]).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor((VectorShape)document.Scene.Nodes[4]).ShouldBe(new RGBAColor32(0, 128, 0));
+        FillColor((VectorShape)document.Scene.Nodes[5]).ShouldBe(new RGBAColor32(0, 0, 255));
 
         document.Issues.Select(issue => issue.Kind).Distinct().ShouldBe([SvgIssueKind.Unsupported]);
         document.Issues.ToDictionary(issue => issue.What, issue => issue.Count).ShouldBe(new Dictionary<string, int>
@@ -262,8 +262,8 @@ public sealed class SvgReaderTests
         }
         else
         {
-            Rgba32 colour = FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
-            $"{colour.R},{colour.G},{colour.B}".ShouldBe(expected);
+            RGBAColor32 colour = FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
+            $"{colour.Red},{colour.Green},{colour.Blue}".ShouldBe(expected);
         }
     }
 

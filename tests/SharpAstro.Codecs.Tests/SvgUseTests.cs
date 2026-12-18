@@ -34,11 +34,11 @@ public sealed class SvgUseTests
             "<defs><rect id=\"plain\" width=\"1\" height=\"1\"/><rect id=\"own\" width=\"1\" height=\"1\" fill=\"blue\"/></defs>" +
             "<g fill=\"red\" stroke=\"lime\"><use href=\"#plain\"/><use href=\"#plain\" fill=\"#ff0\" stroke-width=\"3\"/><use href=\"#own\"/></g>");
         VectorShape[] shapes = Shapes(document);
-        FillColor(shapes[0]).ShouldBe(new Rgba32(255, 0, 0));
-        FillColor(shapes[1]).ShouldBe(new Rgba32(255, 255, 0));
+        FillColor(shapes[0]).ShouldBe(new RGBAColor32(255, 0, 0));
+        FillColor(shapes[1]).ShouldBe(new RGBAColor32(255, 255, 0));
         shapes[1].Stroke!.Width.ShouldBe(3f);
-        StrokeColor(shapes[1]).ShouldBe(new Rgba32(0, 255, 0));
-        FillColor(shapes[2]).ShouldBe(new Rgba32(0, 0, 255));
+        StrokeColor(shapes[1]).ShouldBe(new RGBAColor32(0, 255, 0));
+        FillColor(shapes[2]).ShouldBe(new RGBAColor32(0, 0, 255));
         document.Issues.ShouldBeEmpty();
     }
 

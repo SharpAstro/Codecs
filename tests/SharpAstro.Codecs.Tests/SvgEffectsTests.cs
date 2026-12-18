@@ -219,13 +219,13 @@ public sealed class SvgEffectsTests
         document.Issues.ShouldBeEmpty();
         OnlyGroup(document).Filter!.Primitives.Select(step => ((FilterFlood)step).Color).ShouldBe(
         [
-            new Rgba32(0, 0, 0),
-            new Rgba32(255, 0, 0, 128),
-            new Rgba32(0, 255, 0, 51),
+            new RGBAColor32(0, 0, 0),
+            new RGBAColor32(255, 0, 0, 128),
+            new RGBAColor32(0, 255, 0, 51),
             // The colour of the filter's own surroundings, not of the element that is filtered.
-            new Rgba32(0x10, 0x20, 0x30),
-            new Rgba32(0, 0, 255, 64),
-            new Rgba32(0xaa, 0xbb, 0xcc),
+            new RGBAColor32(0x10, 0x20, 0x30),
+            new RGBAColor32(0, 0, 255, 64),
+            new RGBAColor32(0xaa, 0xbb, 0xcc),
         ]);
     }
 
@@ -303,7 +303,7 @@ public sealed class SvgEffectsTests
             new FilterOffset(VectorFilterInput.SourceGraphic, 1, 0) { Region = default },
             new FilterBlur(VectorFilterInput.Result(0), 1.5f, 1.5f) { Region = default },
             new FilterOffset(VectorFilterInput.Result(1), 3, 4) { Region = default },
-            new FilterFlood(new Rgba32(0, 0x33, 0x66, 128)) { Region = default },
+            new FilterFlood(new RGBAColor32(0, 0x33, 0x66, 128)) { Region = default },
             new FilterComposite(VectorFilterInput.Result(3), VectorFilterInput.Result(2), FilterCompositeOperator.In) { Region = default },
         ], ignoreOrder: false, "the first five");
         // Last, the shadow with what cast it over it: the merge is a record holding an array, so it is looked at by hand.
@@ -313,7 +313,7 @@ public sealed class SvgEffectsTests
         ImmutableArray<VectorFilterPrimitive> usual = FilterOf("<filter id=\"f\"><feDropShadow/></filter>").Primitives;
         usual[0].ShouldBe(new FilterBlur(VectorFilterInput.SourceGraphic, 2, 2) { Region = Rect(6, 8, 48, 24) });
         usual[1].ShouldBe(new FilterOffset(VectorFilterInput.Result(0), 2, 2) { Region = Rect(6, 8, 48, 24) });
-        ((FilterFlood)usual[2]).Color.ShouldBe(new Rgba32(0, 0, 0));
+        ((FilterFlood)usual[2]).Color.ShouldBe(new RGBAColor32(0, 0, 0));
     }
 
     [Fact]
@@ -334,18 +334,21 @@ public sealed class SvgEffectsTests
     [Fact]
     public void TheScenesColour_HasWhatAPaletteNeeds()
     {
-        // These came with the colour type when Fonts.Lib gave up its own (2.0): a COLR glyph's palette and gradients use them.
-        Rgba32.Black.ShouldBe(new Rgba32(0, 0, 0, 255));
-        Rgba32.Transparent.ShouldBe(new Rgba32(0, 0, 0, 0));
-        new Rgba32(1, 2, 3).A.ShouldBe((byte)255);
-        new Rgba32(10, 20, 30, 201).WithMultipliedAlpha(0.5f).ShouldBe(new Rgba32(10, 20, 30, 100));    // 100.5 rounds to even
-        new Rgba32(10, 20, 30, 203).WithMultipliedAlpha(0.5f).ShouldBe(new Rgba32(10, 20, 30, 102));    // 101.5 too
-        new Rgba32(10, 20, 30, 200).WithMultipliedAlpha(7f).A.ShouldBe((byte)255);
-        var from = new Rgba32(0, 100, 200, 0);
-        var to = new Rgba32(100, 0, 220, 255);
-        Rgba32.Lerp(from, to, 0.25f).ShouldBe(new Rgba32(25, 75, 205, 63));
-        Rgba32.Lerp(from, to, -1f).ShouldBe(from);
-        Rgba32.Lerp(from, to, 2f).ShouldBe(to);
+        // These came with the colour type when Fonts.Lib gave up its own (2.0): a COLR glyph's palette and gradients use
+        // them. Since 4.0 they are RGBAColor32's, the scene's Rgba32 having gone; the values are the ones Rgba32 gave.
+        RGBAColor32.Black.ShouldBe(new RGBAColor32(0, 0, 0, 255));
+        RGBAColor32.Transparent.ShouldBe(new RGBAColor32(0, 0, 0, 0));
+        new RGBAColor32(1, 2, 3).Alpha.ShouldBe((byte)255);
+        new RGBAColor32(10, 20, 30, 201).WithMultipliedAlpha(0.5f).ShouldBe(new RGBAColor32(10, 20, 30, 100));    // 100.5 rounds to even
+        new RGBAColor32(10, 20, 30, 203).WithMultipliedAlpha(0.5f).ShouldBe(new RGBAColor32(10, 20, 30, 102));    // 101.5 too
+        new RGBAColor32(10, 20, 30, 200).WithMultipliedAlpha(7f).Alpha.ShouldBe((byte)255);
+        var from = new RGBAColor32(0, 100, 200, 0);
+        var to = new RGBAColor32(100, 0, 220, 255);
+        RGBAColor32.LerpTruncated(from, to, 0.25f).ShouldBe(new RGBAColor32(25, 75, 205, 63));
+        RGBAColor32.LerpTruncated(from, to, -1f).ShouldBe(from);
+        RGBAColor32.LerpTruncated(from, to, 2f).ShouldBe(to);
+        // Lerp rounds to the nearest level instead (63.75 to 64), and is not the scene's: the two stay apart.
+        RGBAColor32.Lerp(from, to, 0.25f).ShouldBe(new RGBAColor32(25, 75, 205, 64));
     }
 
     // ---- Filters: nothing drawn, and not read ------------------------------------------------------------------------

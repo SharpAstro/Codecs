@@ -24,7 +24,7 @@ internal sealed partial class SvgSceneBuilder
         public ImmutableArray<GradientStop> Stops = [];
     }
 
-    private static VectorPaint? Solid(Rgba32 color) => color.A == 0 ? null : new SolidPaint(color);
+    private static VectorPaint? Solid(RGBAColor32 color) => color.Alpha == 0 ? null : new SolidPaint(color);
 
     /// <summary>What a paint draws with on this shape, or null when it draws nothing.</summary>
     private VectorPaint? ResolvePaint(SvgPaint paint, in SvgStyle style, VectorPath path, in SvgViewport viewport)
@@ -88,7 +88,7 @@ internal sealed partial class SvgSceneBuilder
         if (!transform.IsFinite || transform.Determinant == 0) return false;
 
         SvgLength[] g = definition.Geometry;
-        Rgba32 last = stops[^1].Color;
+        RGBAColor32 last = stops[^1].Color;
         if (!definition.Radial)
         {
             double x1 = Value(g[0], viewport.Width), y1 = Value(g[1], viewport.Height);
@@ -376,7 +376,7 @@ internal sealed partial class SvgSceneBuilder
             previous = offset = Math.Max(previous, Math.Clamp(offset, 0, 1));
 
             // stop-color and stop-opacity are properties: attribute, sheet or style, the last one standing wins.
-            var color = new Rgba32(0, 0, 0);
+            var color = new RGBAColor32(0, 0, 0);
             double opacity = 1;
             bool currentColor = false;
             // What the stop inherits (its colour, its custom properties) comes from where it stands in the document.
@@ -396,7 +396,7 @@ internal sealed partial class SvgSceneBuilder
                 {
                     // Unusable once looked up: the initial value, black and opaque.
                     Issue(SvgIssueKind.Invalid, "var() with no value and no fallback");
-                    if (declaration.Name == "stop-color") (color, currentColor) = (new Rgba32(0, 0, 0), false);
+                    if (declaration.Name == "stop-color") (color, currentColor) = (new RGBAColor32(0, 0, 0), false);
                     else opacity = 1;
                     continue;
                 }
@@ -407,7 +407,7 @@ internal sealed partial class SvgSceneBuilder
                         currentColor = v.Equals("currentColor", StringComparison.OrdinalIgnoreCase);
                         if (currentColor || v.Equals("inherit", StringComparison.OrdinalIgnoreCase)) break;
                         // An invalid colour is as if it were not written: what was there before stays.
-                        if (SvgColor.TryParse(v, out Rgba32 parsed)) color = parsed;
+                        if (SvgColor.TryParse(v, out RGBAColor32 parsed)) color = parsed;
                         else Issue(SvgIssueKind.Invalid, "stop-color");
                         break;
                     case "stop-opacity":
@@ -420,8 +420,8 @@ internal sealed partial class SvgSceneBuilder
                 }
             }
             if (currentColor) color = inherited.Color;
-            byte alpha = (byte)Math.Clamp(Math.Round(color.A * opacity, MidpointRounding.AwayFromZero), 0, 255);
-            stops.Add(new GradientStop((float)offset, color with { A = alpha }));
+            byte alpha = (byte)Math.Clamp(Math.Round(color.Alpha * opacity, MidpointRounding.AwayFromZero), 0, 255);
+            stops.Add(new GradientStop((float)offset, color with { Alpha = alpha }));
         }
         return stops.ToImmutable();
     }

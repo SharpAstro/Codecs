@@ -69,7 +69,7 @@ internal static class SvgTestSupport
     {
         FilterBlur b => string.Create(CultureInfo.InvariantCulture, $"blur {DumpInput(b.Input)} {b.DeviationX:R},{b.DeviationY:R}"),
         FilterOffset o => string.Create(CultureInfo.InvariantCulture, $"offset {DumpInput(o.Input)} {o.Dx:R},{o.Dy:R}"),
-        FilterFlood f => $"flood {f.Color.R},{f.Color.G},{f.Color.B},{f.Color.A}",
+        FilterFlood f => $"flood {f.Color.Red},{f.Color.Green},{f.Color.Blue},{f.Color.Alpha}",
         FilterComposite c => string.Create(CultureInfo.InvariantCulture, $"composite {DumpInput(c.Input)} {c.Operator} {DumpInput(c.Input2)}")
             + (c.Operator == FilterCompositeOperator.Arithmetic ? string.Create(CultureInfo.InvariantCulture, $" {c.K1:R},{c.K2:R},{c.K3:R},{c.K4:R}") : ""),
         FilterMerge m => $"merge {string.Join(" ", m.Inputs.Select(DumpInput))}",
@@ -227,9 +227,9 @@ internal static class SvgTestSupport
 
     public static Vector2 Map(VectorShape shape, float x, float y) => Vector2.Transform(new Vector2(x, y), shape.Transform);
 
-    public static Rgba32 FillColor(VectorShape shape) => shape.Fill.ShouldNotBeNull().Paint.ShouldBeOfType<SolidPaint>().Color;
+    public static RGBAColor32 FillColor(VectorShape shape) => shape.Fill.ShouldNotBeNull().Paint.ShouldBeOfType<SolidPaint>().Color;
 
-    public static Rgba32 StrokeColor(VectorShape shape) => shape.Stroke.ShouldNotBeNull().Paint.ShouldBeOfType<SolidPaint>().Color;
+    public static RGBAColor32 StrokeColor(VectorShape shape) => shape.Stroke.ShouldNotBeNull().Paint.ShouldBeOfType<SolidPaint>().Color;
 
     /// <summary>
     /// The path as closed polygons in scene coordinates, curves cut into straight pieces. Every subpath is closed, which

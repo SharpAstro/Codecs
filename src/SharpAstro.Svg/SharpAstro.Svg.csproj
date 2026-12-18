@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SharpAstro.Vector\SharpAstro.Vector.csproj" />
+    <!-- RGBAColor32, the colour, comes through Vector from Abstractions (namespace SharpAstro.Raster). -->
+    <Using Include="SharpAstro.Raster" />
     <InternalsVisibleTo Include="SharpAstro.Codecs.Tests" />
   </ItemGroup>
 

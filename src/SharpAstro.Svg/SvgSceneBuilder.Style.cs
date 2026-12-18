@@ -286,7 +286,7 @@ internal sealed partial class SvgSceneBuilder
                 break;
             case "color":
                 if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) break; // on color itself this means inherit
-                if (SvgColor.TryParse(v, out Rgba32 color)) s.Color = color; else Issue(SvgIssueKind.Invalid, name);
+                if (SvgColor.TryParse(v, out RGBAColor32 color)) s.Color = color; else Issue(SvgIssueKind.Invalid, name);
                 break;
             case "fill-rule":
                 if (v is "nonzero") s.FillRule = FillRule.NonZero;
@@ -666,7 +666,7 @@ internal sealed partial class SvgSceneBuilder
         }
         if (!v.StartsWith("url(", StringComparison.OrdinalIgnoreCase))
         {
-            if (!SvgColor.TryParse(v, out Rgba32 color)) return false;
+            if (!SvgColor.TryParse(v, out RGBAColor32 color)) return false;
             paint = new SvgPaint(SvgPaintKind.Color, color);
             return true;
         }
@@ -677,7 +677,7 @@ internal sealed partial class SvgSceneBuilder
         ReadOnlySpan<char> fallbackText = v[(close + 1)..].Trim();
         var fallback = new SvgPaint(SvgPaintKind.None, default);
         if (fallbackText.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) fallback = new SvgPaint(SvgPaintKind.CurrentColor, default);
-        else if (SvgColor.TryParse(fallbackText, out Rgba32 fallbackColor)) fallback = new SvgPaint(SvgPaintKind.Color, fallbackColor);
+        else if (SvgColor.TryParse(fallbackText, out RGBAColor32 fallbackColor)) fallback = new SvgPaint(SvgPaintKind.Color, fallbackColor);
         else if (!fallbackText.IsEmpty && fallbackText is not "none") return false;
 
         paint = fallback;

@@ -357,9 +357,9 @@ internal sealed partial class SvgSceneBuilder
     }
 
     /// <summary><c>flood-color</c> and <c>flood-opacity</c>: properties of the one element, the last one standing wins.</summary>
-    private Rgba32 FloodColor(SvgElement element, in SvgStyle style)
+    private RGBAColor32 FloodColor(SvgElement element, in SvgStyle style)
     {
-        var color = new Rgba32(0, 0, 0);
+        var color = new RGBAColor32(0, 0, 0);
         double opacity = 1;
         // The declarations are copied out first: substituting a var() may work a style out, which reuses the list they are in.
         SvgDeclaration[] declarations = [.. Cascade(element).Where(d => d.Name is "flood-color" or "flood-opacity")];
@@ -370,7 +370,7 @@ internal sealed partial class SvgSceneBuilder
             {
                 // Unusable once looked up: the initial value, black and opaque.
                 Issue(SvgIssueKind.Invalid, "var() with no value and no fallback");
-                if (declaration.Name == "flood-color") color = new Rgba32(0, 0, 0);
+                if (declaration.Name == "flood-color") color = new RGBAColor32(0, 0, 0);
                 else opacity = 1;
                 continue;
             }
@@ -379,7 +379,7 @@ internal sealed partial class SvgSceneBuilder
             {
                 if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) color = style.Color;
                 // An invalid colour is as if it were not written: what was there before stays.
-                else if (SvgColor.TryParse(v, out Rgba32 parsed)) color = parsed;
+                else if (SvgColor.TryParse(v, out RGBAColor32 parsed)) color = parsed;
                 else Issue(SvgIssueKind.Invalid, "flood-color");
             }
             else if (!TryOpacity(v, out opacity))
@@ -388,7 +388,7 @@ internal sealed partial class SvgSceneBuilder
                 opacity = 1;
             }
         }
-        return color with { A = (byte)Math.Clamp(Math.Round(color.A * opacity, MidpointRounding.AwayFromZero), 0, 255) };
+        return color with { Alpha = (byte)Math.Clamp(Math.Round(color.Alpha * opacity, MidpointRounding.AwayFromZero), 0, 255) };
     }
 
     private static readonly ImmutableArray<float> IdentityMatrix = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];

@@ -14,7 +14,7 @@ independent NuGet shipped in lockstep (shared Major.Minor + CI run-number patch)
 - **codecs** — `Tiff`, `Png`, `Jpeg`, `Jxr`, `Exr`, `Jxl`, `Jbig2`, `Jpeg2000`, `Webp`, `Radiance`, `Gif` (decode only), `Heif` (HEIF/HEVC stills: grids, transforms, PQ as linear floats, gain maps reconstructed to HDR floats through `GainMap`; see `roadmap/heif.md`), `Exif`,
   `Color.Icc`, `Jpeg.IccInjector`, `GainMap` (the format-independent gain-map core: per-channel metadata, linear-float reconstruction, ISO/TS 21496-1 metadata reader; shared by the JPEG and HEIF carriers, which is why HEIF does not depend on JPEG), `Jpeg.GainMap` (Ultra HDR read/write; delegates to `GainMap`; facade-registered
   *ahead of* the plain JPEG decoder).
-- **`SharpAstro.Raster`** (3.46) — not a codec and not in the facade: `RgbaImage` (a mutable RGBA8 drawing surface), `RGBAColor32`, `ContentTransform`, `CoverageMask`, `PolygonRasterizer`, moved from DIR.Lib with the code unchanged. `Codecs.Abstractions.RasterImage` is a decoded, codec-neutral raster and `RgbaImage` a surface; they stay apart (no conversion method, it would add an Abstractions dependency; `new RgbaImage(w, h, pixels)` adopts a decoded array). It references `SharpAstro.Vector` solely so `RGBAColor32` converts to and from `Rgba32` (C# cannot declare that outside the two types). `RgbaImage.BlendCoverageRow` is public because DIR.Lib's renderer calls it. Its line, polyline, dash and ellipse drawing (`RgbaImage.Drawing.cs`) is DIR.Lib's renderer code with plain parameters; `RgbaImageDrawingTests` keeps a `Reference` transcription of that code (DIR.Lib's `RectInt` is built LowerRight first, UpperLeft second: the place an off-by-one hides) and demands byte equality.
+- **`SharpAstro.Raster`** (3.46) — not a codec and not in the facade: `RgbaImage` (a mutable RGBA8 drawing surface), `RGBAColor32`, `ContentTransform`, `CoverageMask`, `PolygonRasterizer`, moved from DIR.Lib with the code unchanged. `Codecs.Abstractions.RasterImage` is a decoded, codec-neutral raster and `RgbaImage` a surface; they stay separate types (`new RgbaImage(w, h, pixels)` adopts a decoded array). **Since 4.0 `RGBAColor32` lives in `SharpAstro.Codecs.Abstractions`** (namespace still `SharpAstro.Raster`, no type forwarding), and Raster's one reference is Abstractions, not Vector; that also gives it `RgbaImage.TryDecode<TDecoder>`, which decodes through any `IImageDecoder` (a codec's, or the facade's `AnyImageDecoder`) straight into the image's pixels. `RgbaImage.BlendCoverageRow` is public because DIR.Lib's renderer calls it. Its line, polyline, dash and ellipse drawing (`RgbaImage.Drawing.cs`) is DIR.Lib's renderer code with plain parameters; `RgbaImageDrawingTests` keeps a `Reference` transcription of that code (DIR.Lib's `RectInt` is built LowerRight first, UpperLeft second: the place an off-by-one hides) and demands byte equality.
 - **vector, not pixels** — `SharpAstro.Vector` (a format-neutral scene) and `SharpAstro.Svg` (reads SVG into
   one). Neither rasterises and neither is in the facade; see "SVG" below.
 
@@ -1335,8 +1335,11 @@ Rung 6 (3.40) added blend modes and filters; `roadmap/svg.md` ("What rung 6 sett
 - **The layer is not cut to the filter's area; the result is** (measured). The scene's documentation says so. Do not
   "tidy" that sentence back.
 - **Budget**: every step is charged for every element that is filtered (`Charge` in the loop over the filter's children).
-- **`Rgba32` is the stack's one colour type since Fonts.Lib 2.0** (`Black`, `Transparent`, `Lerp`, `WithMultipliedAlpha`
-  came from there). DIR.Lib's `RGBAColor32` converts to and from it implicitly. Do not add a third.
+- **`RGBAColor32` is the stack's one colour type since 4.0** (in `SharpAstro.Codecs.Abstractions`, namespace
+  `SharpAstro.Raster`). The scene's `Rgba32` is gone; its `Transparent`, `WithMultipliedAlpha` and its interpolation
+  (`LerpTruncated`: t held to 0..1, channels rounded toward zero) are `RGBAColor32`'s now, unchanged, beside the
+  UI's `Lerp` (rounded to nearest, t not held). Keep the two interpolations apart: each one's pixels depend on it.
+  Do not add a second colour type.
 
 ## Mutation checks run in CI, on demand
 

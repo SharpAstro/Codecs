@@ -4,38 +4,6 @@ using System.Numerics;
 namespace SharpAstro.VectorGraphics;
 
 /// <summary>
-/// An sRGB colour, 8 bits a channel, alpha not premultiplied. The same shape as SharpAstro.Fonts' <c>Rgba32</c>, so that
-/// one can be replaced by this when Fonts.Lib takes this package.
-/// </summary>
-public readonly record struct Rgba32(byte R, byte G, byte B, byte A = 255)
-{
-    /// <summary>Nothing: every channel zero.</summary>
-    public static readonly Rgba32 Transparent = new(0, 0, 0, 0);
-
-    /// <summary>Opaque black.</summary>
-    public static readonly Rgba32 Black = new(0, 0, 0, 255);
-
-    /// <summary>The colour with its alpha multiplied by <paramref name="multiplier"/> (0 to 1), rounded to the nearest level.</summary>
-    public Rgba32 WithMultipliedAlpha(float multiplier)
-        => new(R, G, B, (byte)Math.Clamp((int)MathF.Round(A * multiplier), 0, 255));
-
-    /// <summary>
-    /// The colour a share <paramref name="t"/> of the way from <paramref name="a"/> to <paramref name="b"/>, channel by
-    /// channel and rounded down: <paramref name="a"/> at 0 or below, <paramref name="b"/> at 1 or above.
-    /// </summary>
-    public static Rgba32 Lerp(Rgba32 a, Rgba32 b, float t)
-    {
-        if (t <= 0) return a;
-        if (t >= 1) return b;
-        return new Rgba32(
-            (byte)(a.R + (b.R - a.R) * t),
-            (byte)(a.G + (b.G - a.G) * t),
-            (byte)(a.B + (b.B - a.B) * t),
-            (byte)(a.A + (b.A - a.A) * t));
-    }
-}
-
-/// <summary>
 /// What an area is painted with: a <see cref="SolidPaint"/>, a <see cref="LinearGradientPaint"/>, a
 /// <see cref="RadialGradientPaint"/> or a <see cref="PatternPaint"/>. A renderer that meets a kind it does not know
 /// should say so, not guess.
@@ -43,7 +11,7 @@ public readonly record struct Rgba32(byte R, byte G, byte B, byte A = 255)
 public abstract record VectorPaint;
 
 /// <summary>One colour everywhere.</summary>
-public sealed record SolidPaint(Rgba32 Color) : VectorPaint;
+public sealed record SolidPaint(RGBAColor32 Color) : VectorPaint;
 
 /// <summary>Which points of a self-overlapping path are inside it.</summary>
 public enum FillRule : byte

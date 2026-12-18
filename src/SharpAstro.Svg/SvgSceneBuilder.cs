@@ -12,7 +12,7 @@ internal enum SvgPaintKind : byte { None, Color, CurrentColor, Server }
 /// server stays a reference, because what it paints depends on the shape that uses it. For a server, <paramref name="Color"/>
 /// and <paramref name="Fallback"/> are what is used when the server cannot be.
 /// </summary>
-internal readonly record struct SvgPaint(SvgPaintKind Kind, Rgba32 Color, SvgElement? Server = null, SvgPaintKind Fallback = SvgPaintKind.None);
+internal readonly record struct SvgPaint(SvgPaintKind Kind, RGBAColor32 Color, SvgElement? Server = null, SvgPaintKind Fallback = SvgPaintKind.None);
 
 /// <summary>The size percentages resolve against: the nearest viewport's, in its own user units.</summary>
 internal readonly record struct SvgViewport(double Width, double Height)
@@ -32,7 +32,7 @@ internal struct SvgStyle
     public double[]? Dashes;
     public LineCap Cap;
     public LineJoin Join;
-    public Rgba32 Color;
+    public RGBAColor32 Color;
     public bool Visible;
     public double FontSize;
     public FillRule ClipRule;
@@ -95,13 +95,13 @@ internal struct SvgStyle
     /// <summary>The initial values: black fill, no stroke, a 1-wide butt/miter stroke when one is asked for, 16 px text.</summary>
     public static SvgStyle Initial => new()
     {
-        Fill = new SvgPaint(SvgPaintKind.Color, new Rgba32(0, 0, 0)),
+        Fill = new SvgPaint(SvgPaintKind.Color, new RGBAColor32(0, 0, 0)),
         Stroke = new SvgPaint(SvgPaintKind.None, default),
         FillOpacity = 1,
         StrokeOpacity = 1,
         StrokeWidth = 1,
         MiterLimit = 4,
-        Color = new Rgba32(0, 0, 0),
+        Color = new RGBAColor32(0, 0, 0),
         Visible = true,
         FontSize = 16,
         FontFamilies = [],

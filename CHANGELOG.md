@@ -14,6 +14,29 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.0
+
+**One colour type for the stack, and an image decoded straight into an `RgbaImage`.** Breaking: `SharpAstro.Vector`'s
+`Rgba32` is gone.
+
+- **`RGBAColor32` moved into `SharpAstro.Codecs.Abstractions`**, which depends on nothing. Its namespace stays
+  `SharpAstro.Raster`, so no source that uses it changes (DIR.Lib, TianWen, Console.Lib, the renderers, pilot:
+  about 4,300 uses). There is no type forward: a binary built against `SharpAstro.Raster` 3.46 that names it must be
+  rebuilt against 4.0. Nothing published did (DIR.Lib#432 and tianwen#2826 were still open).
+- **`SharpAstro.VectorGraphics.Rgba32` is removed**; the scene, SVG and their callers use `RGBAColor32`. The two were
+  the same four bytes. What only `Rgba32` had is now `RGBAColor32`'s, with the same results: `Transparent`,
+  `WithMultipliedAlpha`, and its interpolation as `LerpTruncated` (t held to 0..1, channels rounded toward zero).
+  `Lerp` keeps rounding to the nearest level, so neither side's pixels move. `RGBAColor32`'s alpha defaults to 255,
+  as `Rgba32`'s did. Callers rename `.R`/`.G`/`.B`/`.A` to `.Red`/`.Green`/`.Blue`/`.Alpha`, and `Rgba32.Lerp` to
+  `RGBAColor32.LerpTruncated`.
+- **`SharpAstro.Raster` references `SharpAstro.Codecs.Abstractions`, not `SharpAstro.Vector`** (that reference existed
+  only for the implicit conversion to `Rgba32`). `SharpAstro.Vector` references Abstractions, its first dependency.
+- **`RgbaImage.TryDecode<TDecoder>(data, out var image)`**: any `IImageDecoder` reads the size, the image is made at
+  that size, and the decoder writes its RGBA8 into the image's own pixels, with no second array and no copy. A header
+  that names more than one array can hold is refused before anything is allocated. **`AnyImageDecoder`** (facade) is
+  `ImageCodecs` as an `IImageDecoder` type, so `RgbaImage.TryDecode<AnyImageDecoder>(bytes, out var image)` takes any
+  format the facade knows, without the facade referencing Raster or Raster the facade.
+
 ## 3.47
 
 **`SharpAstro.Jbig2`: an arithmetic-coded generic region decodes 3.5x faster.** The three masks of an Internet Archive scan page

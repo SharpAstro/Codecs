@@ -17,7 +17,7 @@ public enum GradientExtend : byte
 /// <summary>A colour at a place along a gradient.</summary>
 /// <param name="Offset">0 to 1. A paint's stops are in order of offset; two may share one, which is a hard edge.</param>
 /// <param name="Color">The colour there, its alpha included.</param>
-public readonly record struct GradientStop(float Offset, Rgba32 Color);
+public readonly record struct GradientStop(float Offset, RGBAColor32 Color);
 
 /// <summary>
 /// A gradient along the line from (<paramref name="X1"/>, <paramref name="Y1"/>), where the stops' offset is 0, to

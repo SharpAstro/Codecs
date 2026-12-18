@@ -128,7 +128,7 @@ public sealed class VectorSceneFileTests
         VectorShape shape = group.Children.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>();
         Describe(shape.Path).ShouldBe("M 1 2 L 3 4");
         (shape.Transform.M31, shape.Transform.M32).ShouldBe((5f, 6f));
-        shape.Fill.ShouldBe(new VectorFill(new SolidPaint(new Rgba32(10, 20, 30)), 0.25f, FillRule.EvenOdd));
+        shape.Fill.ShouldBe(new VectorFill(new SolidPaint(new RGBAColor32(10, 20, 30)), 0.25f, FillRule.EvenOdd));
 
         // What version 1 had no tag for is not something a version 1 file may hold.
         byte[] bytes = stream.ToArray();

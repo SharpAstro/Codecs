@@ -136,7 +136,7 @@ public sealed class SvgRung3Tests
         VectorMask mask = group.Mask.ShouldNotBeNull();
         mask.Kind.ShouldBe(kind);
         // The circle sits inside the mask's area (the box grown by a tenth each way), so nothing clips the picture.
-        FillColor(mask.Children.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(255, 255, 255));
+        FillColor(mask.Children.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(255, 255, 255));
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public sealed class SvgRung3Tests
         points[2].X.ShouldBe(4, 1e-3);
         points[2].Y.ShouldBe(18, 1e-3);
         // Its fill is the marker's own (black by default), not the path's lack of one.
-        FillColor(head).ShouldBe(new Rgba32(0, 0, 0));
+        FillColor(head).ShouldBe(new RGBAColor32(0, 0, 0));
     }
 
     [Theory]
@@ -288,7 +288,7 @@ public sealed class SvgRung3Tests
         // marker is drawn although it, or what it is in, is display: none.
         SvgDocument document = Doc("<g fill=\"blue\" display=\"none\"><marker id=\"a\" markerWidth=\"2\" markerHeight=\"2\"><rect id=\"head\" width=\"1\" height=\"1\"/></marker></g>" +
             "<line x2=\"9\" stroke=\"red\" fill=\"red\" marker-end=\"url(#a)\"/>");
-        FillColor(document.Scene.Nodes[1].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor(document.Scene.Nodes[1].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 0, 255));
     }
 
     [Theory]
@@ -576,8 +576,8 @@ public sealed class SvgRung3Tests
             document.Scene.Nodes.ShouldBeEmpty();
             return;
         }
-        Rgba32 c = FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
-        $"{c.R},{c.G},{c.B}".ShouldBe(colour);
+        RGBAColor32 c = FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
+        $"{c.Red},{c.Green},{c.Blue}".ShouldBe(colour);
     }
 
     [Fact]
@@ -585,14 +585,14 @@ public sealed class SvgRung3Tests
     {
         // Bounding-box units on a straight horizontal line mean nothing.
         VectorShape line = OnlyShape("<defs><pattern id=\"p\" width=\"1\" height=\"1\"><rect width=\"1\" height=\"1\"/></pattern></defs><path d=\"M0 5 H9\" stroke=\"url(#p) #0f0\"/>");
-        StrokeColor(line).ShouldBe(new Rgba32(0, 255, 0));
+        StrokeColor(line).ShouldBe(new RGBAColor32(0, 255, 0));
 
         // Measured in a browser: the pattern is used, and the shape inside it that asks for the same pattern gets its fallback.
         SvgDocument loop = Doc("<defs><pattern id=\"p\" patternUnits=\"userSpaceOnUse\" width=\"8\" height=\"8\"><rect id=\"inside\" width=\"8\" height=\"8\" fill=\"url(#p) #c0c\"/></pattern></defs>" +
             Box.Replace("/>", " fill=\"url(#p) #0a0\"/>"));
         Only(loop).ShouldBe(new SvgIssue(SvgIssueKind.Invalid, "pattern: circular reference", 1));
         var paint = loop.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>().Fill!.Paint.ShouldBeOfType<PatternPaint>();
-        FillColor(paint.Children.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(204, 0, 204));
+        FillColor(paint.Children.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(204, 0, 204));
     }
 
     [Fact]

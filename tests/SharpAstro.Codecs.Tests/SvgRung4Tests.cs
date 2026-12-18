@@ -16,7 +16,7 @@ public sealed class SvgRung4Tests
 {
     private const string XLink = "xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 
-    private static Rgba32 Fill(SvgDocument document, int node = 0) => FillColor(document.Scene.Nodes[node].ShouldBeOfType<VectorShape>());
+    private static RGBAColor32 Fill(SvgDocument document, int node = 0) => FillColor(document.Scene.Nodes[node].ShouldBeOfType<VectorShape>());
 
     private static SvgReadOptions Palette(params (string Name, string Value)[] entries) =>
         new() { CustomProperties = entries.ToDictionary(e => e.Name, e => e.Value) };
@@ -34,10 +34,10 @@ public sealed class SvgRung4Tests
             "<rect width=\"1\" height=\"1\" fill=\"none\" stroke=\"VAR(--color0)\"/>",
             options: Palette(("--color0", "#102030"), ("--color1", "rgb(1, 2, 3)"), ("--color2", "red")));
         document.Issues.ShouldBeEmpty();
-        Fill(document, 0).ShouldBe(new Rgba32(0x10, 0x20, 0x30));
-        Fill(document, 1).ShouldBe(new Rgba32(1, 2, 3));
-        Fill(document, 2).ShouldBe(new Rgba32(255, 0, 0));
-        StrokeColor(document.Scene.Nodes[3].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0x10, 0x20, 0x30));
+        Fill(document, 0).ShouldBe(new RGBAColor32(0x10, 0x20, 0x30));
+        Fill(document, 1).ShouldBe(new RGBAColor32(1, 2, 3));
+        Fill(document, 2).ShouldBe(new RGBAColor32(255, 0, 0));
+        StrokeColor(document.Scene.Nodes[3].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0x10, 0x20, 0x30));
     }
 
     [Fact]
@@ -49,11 +49,11 @@ public sealed class SvgRung4Tests
             "<rect width=\"1\" height=\"1\" fill=\"var(--color0, var(--color1, var(--color2)))\"/>" +
             "<rect width=\"1\" height=\"1\" fill=\"var(--color0,)\" stroke=\"blue\"/>",
             options: Palette(("--color2", "#00f")));
-        Fill(document, 0).ShouldBe(new Rgba32(255, 255, 0));
-        Fill(document, 1).ShouldBe(new Rgba32(4, 5, 6));
-        Fill(document, 2).ShouldBe(new Rgba32(0, 0, 255));
+        Fill(document, 0).ShouldBe(new RGBAColor32(255, 255, 0));
+        Fill(document, 1).ShouldBe(new RGBAColor32(4, 5, 6));
+        Fill(document, 2).ShouldBe(new RGBAColor32(0, 0, 255));
         // An empty fallback is a value: an empty one, which is not a paint. The fill is then as if it were not written.
-        Fill(document, 3).ShouldBe(new Rgba32(0, 0, 0));
+        Fill(document, 3).ShouldBe(new RGBAColor32(0, 0, 0));
         document.Issues.ShouldHaveSingleItem().ShouldBe(new SvgIssue(SvgIssueKind.Invalid, "fill", 1));
     }
 
@@ -70,9 +70,9 @@ public sealed class SvgRung4Tests
             "<rect width=\"1\" height=\"1\" fill=\"red\" style=\"fill: lvar(--nobody)\"/></g>");
         VectorGroup group = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorGroup>();
         group.Opacity.ShouldBe(0.5f);
-        FillColor(group.Children[0].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 0xAA, 0));
-        FillColor(group.Children[1].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 0xAA, 0));
-        FillColor(group.Children[2].ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(255, 0, 0));
+        FillColor(group.Children[0].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 0xAA, 0));
+        FillColor(group.Children[1].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 0xAA, 0));
+        FillColor(group.Children[2].ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(255, 0, 0));
         document.Issues.ShouldBe(
         [
             new SvgIssue(SvgIssueKind.Invalid, "var() with no value and no fallback", 2),
@@ -112,12 +112,12 @@ public sealed class SvgRung4Tests
             "<rect width=\"1\" height=\"1\" fill=\"var(--ink)\"/>",                                   // and outside again
             options: Palette(("--ink", "red")));
         document.Issues.ShouldBeEmpty();
-        Fill(document, 0).ShouldBe(new Rgba32(255, 0, 0));
-        Fill(document, 1).ShouldBe(new Rgba32(1, 2, 3));
-        Fill(document, 2).ShouldBe(new Rgba32(4, 5, 6));
-        Fill(document, 3).ShouldBe(new Rgba32(0, 0, 255));
-        Fill(document, 4).ShouldBe(new Rgba32(0, 255, 0));
-        Fill(document, 5).ShouldBe(new Rgba32(255, 0, 0));
+        Fill(document, 0).ShouldBe(new RGBAColor32(255, 0, 0));
+        Fill(document, 1).ShouldBe(new RGBAColor32(1, 2, 3));
+        Fill(document, 2).ShouldBe(new RGBAColor32(4, 5, 6));
+        Fill(document, 3).ShouldBe(new RGBAColor32(0, 0, 255));
+        Fill(document, 4).ShouldBe(new RGBAColor32(0, 255, 0));
+        Fill(document, 5).ShouldBe(new RGBAColor32(255, 0, 0));
     }
 
     [Fact]
@@ -133,10 +133,10 @@ public sealed class SvgRung4Tests
             // A circle hides what the surroundings gave under that name too.
             options: Palette(("--loop1", "red"), ("--self", "red")));
         document.Issues.ShouldBeEmpty();
-        Fill(document, 0).ShouldBe(new Rgba32(0, 128, 128));
-        Fill(document, 1).ShouldBe(new Rgba32(0, 0, 128));
-        Fill(document, 2).ShouldBe(new Rgba32(0, 0, 128));
-        Fill(document, 3).ShouldBe(new Rgba32(0, 128, 128));
+        Fill(document, 0).ShouldBe(new RGBAColor32(0, 128, 128));
+        Fill(document, 1).ShouldBe(new RGBAColor32(0, 0, 128));
+        Fill(document, 2).ShouldBe(new RGBAColor32(0, 0, 128));
+        Fill(document, 3).ShouldBe(new RGBAColor32(0, 128, 128));
     }
 
     [Fact]
@@ -152,17 +152,17 @@ public sealed class SvgRung4Tests
             "<rect width=\"10\" height=\"10\" fill=\"url(#g)\" style=\"--mid: red; color: red\"/>",
             options: new SvgReadOptions
             {
-                CurrentColor = new Rgba32(9, 9, 9),
+                CurrentColor = new RGBAColor32(9, 9, 9),
                 CustomProperties = new Dictionary<string, string> { ["--color0"] = "#ff000080", ["--half"] = "0.5" },
             });
         document.Issues.ShouldBeEmpty();
         var paint = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>().Fill.ShouldNotBeNull().Paint.ShouldBeOfType<LinearGradientPaint>();
         paint.Stops.Select(stop => stop.Color).ShouldBe(
         [
-            new Rgba32(255, 0, 0, 128),          // a palette entry's alpha comes with it
-            new Rgba32(0, 255, 0, 128),
-            new Rgba32(0, 0, 128),
-            new Rgba32(255, 255, 255),
+            new RGBAColor32(255, 0, 0, 128),          // a palette entry's alpha comes with it
+            new RGBAColor32(0, 255, 0, 128),
+            new RGBAColor32(0, 0, 128),
+            new RGBAColor32(255, 255, 255),
         ]);
     }
 
@@ -186,15 +186,15 @@ public sealed class SvgRung4Tests
     [Fact]
     public void CurrentColor_IsTheColourTheSurroundingsGive_UntilTheDocumentSetsOne()
     {
-        var options = new SvgReadOptions { CurrentColor = new Rgba32(200, 10, 20) };
+        var options = new SvgReadOptions { CurrentColor = new RGBAColor32(200, 10, 20) };
         SvgDocument document = Doc(
             "<rect width=\"1\" height=\"1\" fill=\"currentColor\"/>" +
             "<g color=\"#00f\"><rect width=\"1\" height=\"1\" fill=\"currentColor\"/></g>" +
             "<rect width=\"1\" height=\"1\"/>", options: options);
-        Fill(document, 0).ShouldBe(new Rgba32(200, 10, 20));
-        Fill(document, 1).ShouldBe(new Rgba32(0, 0, 255));
-        Fill(document, 2).ShouldBe(new Rgba32(0, 0, 0));        // the initial fill is black, not the current colour
-        Fill(Doc("<rect width=\"1\" height=\"1\" fill=\"currentColor\"/>")).ShouldBe(new Rgba32(0, 0, 0));
+        Fill(document, 0).ShouldBe(new RGBAColor32(200, 10, 20));
+        Fill(document, 1).ShouldBe(new RGBAColor32(0, 0, 255));
+        Fill(document, 2).ShouldBe(new RGBAColor32(0, 0, 0));        // the initial fill is black, not the current colour
+        Fill(Doc("<rect width=\"1\" height=\"1\" fill=\"currentColor\"/>")).ShouldBe(new RGBAColor32(0, 0, 0));
     }
 
     // ---- One element of a document --------------------------------------------------------------------------------
@@ -215,7 +215,7 @@ public sealed class SvgRung4Tests
     public void OneElement_IsDrawnAsAUseOfIt_StandingAloneInTheRoot(string id, int shapes)
     {
         string root = $"version=\"1.1\" {XLink}";
-        var options = new SvgReadOptions { ElementId = id, ViewportWidth = 1000, ViewportHeight = 1000, CurrentColor = new Rgba32(7, 8, 9) };
+        var options = new SvgReadOptions { ElementId = id, ViewportWidth = 1000, ViewportHeight = 1000, CurrentColor = new RGBAColor32(7, 8, 9) };
         SvgDocument one = Doc(Glyphs, root, options);
         one.Issues.ShouldBeEmpty();
         one.Scene.Nodes.Length.ShouldBe(shapes);
@@ -229,7 +229,7 @@ public sealed class SvgRung4Tests
         VectorShape stem = one.Scene.Nodes[0].ShouldBeOfType<VectorShape>();
         Map(stem, box.X, box.Y).ShouldBe(new System.Numerics.Vector2(100, -430));
         Map(stem, box.Right, box.Bottom).ShouldBe(new System.Numerics.Vector2(300, 0));
-        if (id == "glyph14") Fill(one, 1).ShouldBe(new Rgba32(7, 8, 9));
+        if (id == "glyph14") Fill(one, 1).ShouldBe(new RGBAColor32(7, 8, 9));
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class SvgRung4Tests
             "<rect width=\"50\" height=\"50\"/>";
         SvgDocument one = Doc(body, "fill=\"#00f\" viewBox=\"0 0 50 50\" width=\"100\" height=\"100\"", new SvgReadOptions { ElementId = "glyph1" });
         VectorShape shape = one.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>();
-        FillColor(shape).ShouldBe(new Rgba32(0, 0, 255));                           // the root's fill, inherited
+        FillColor(shape).ShouldBe(new RGBAColor32(0, 0, 255));                           // the root's fill, inherited
         Map(shape, 0, 0).ShouldBe(new System.Numerics.Vector2(2, 4));               // its own transform, inside the root's viewBox mapping
         Map(shape, 10, 10).ShouldBe(new System.Numerics.Vector2(22, 24));
         one.Issues.ShouldBeEmpty();

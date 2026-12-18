@@ -630,7 +630,7 @@ internal static class SvgPlainRasteriser
         }
     }
 
-    private static Vector4 ToVector(Rgba32 c) => new(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
+    private static Vector4 ToVector(RGBAColor32 c) => new(c.Red / 255f, c.Green / 255f, c.Blue / 255f, c.Alpha / 255f);
 
     /// <summary>
     /// Where a point is between the two circles: the largest t for which it lies on the circle with centre

@@ -542,12 +542,12 @@ public static class VectorSceneFile
         }
     }
 
-    private static void WriteColor(BinaryWriter writer, Rgba32 color)
+    private static void WriteColor(BinaryWriter writer, RGBAColor32 color)
     {
-        writer.Write(color.R);
-        writer.Write(color.G);
-        writer.Write(color.B);
-        writer.Write(color.A);
+        writer.Write(color.Red);
+        writer.Write(color.Green);
+        writer.Write(color.Blue);
+        writer.Write(color.Alpha);
     }
 
     // ---- Reading -------------------------------------------------------------------------------------------------
@@ -1043,10 +1043,10 @@ public static class VectorSceneFile
             return new VectorFilterInput(kind, index);
         }
 
-        public Rgba32 Color()
+        public RGBAColor32 Color()
         {
             ReadOnlySpan<byte> c = Bytes(4);
-            return new Rgba32(c[0], c[1], c[2], c[3]);
+            return new RGBAColor32(c[0], c[1], c[2], c[3]);
         }
 
         public T Enum<T>(byte largest, string what) where T : struct, Enum
