@@ -14,6 +14,59 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.3
+
+**JPEG 2000: a soft mask, four components and the facade's raster straight from the wavelet planes.** Additive; no pixel changes.
+
+- **`Jpeg2000Decoder.DecodeGray8(data, reduce[, scratch])`** decodes one 8-bit component to a byte a pixel (a PDF soft
+  mask), or gives null for any other input. No interleaved `ushort[]` (2 bytes a pixel) and no byte loop over it.
+- **`Jpeg2000Decoder.DecodeCmyk8(data, reduce[, scratch])`** decodes four 8-bit components to four bytes a pixel, in the
+  stream's component order, or gives null. The colour conversion stays the caller's. No interleaved `ushort[]`
+  (8 bytes a pixel) and no `To8Bit` pass.
+- **The facade's `TryDecode`** (`Jpeg2000ImageDecoder`) builds its raster straight from the planes: UInt8 for up to 8 bits,
+  host-order UInt16 above, scaled as before, each sample written once. No interleaved `ushort[]` and no second array.
+  It has no scratch overload and no reduce (the facade has neither); `ToRaster(data, reduce)` is internal, for the tests
+  and the benchmark.
+- All four pixel passes (RGBA, grey, CMYK, raster) share one round, shift and clamp, `PixelLevel`, and each reads the
+  image's count of samples, never an array's length. The old routes are kept as references
+  (`ToRasterFromSamples(Decode(..))`, `LevelShift`) and the new ones must equal them byte for byte.
+
+Measured as 4.1 was, by `dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg2000-alloc-report`:
+a 2455 x 4076 scan (the Internet Archive scan, recoded to 1, 4 and 16-bit-RGB inputs; Magick.NET would not write four
+components, so that input is made with `opj_compress -F ... -I`; `ReadInfo` confirms each input), bytes allocated by one
+decode after a warm-up, then 30 rounds over 347 MB of small live objects. Two runs, each its own process; the machine was
+shared with other jobs and its load was not measured, so the times (also in the report) mean little. Bytes were identical
+in both runs; gen-2 counts moved by one or two.
+
+| One decode, reduce 0 (MB, bytes a pixel) | old, no scratch | old, scratch | new, no scratch | new, scratch |
+|---|---|---|---|---|
+| Soft mask: `Decode` + byte loop / `DecodeGray8` | 115.1 (12.1) | 29.2 (3.1) | **96.0 (10.1)** | **10.1 (1.1)** |
+| Four components: `Decode` + `To8Bit` / `DecodeCmyk8` | 316.8 (33.2) | 116.4 (12.2) | **240.5 (25.2)** | **40.1 (4.2)** |
+| Facade, 8-bit RGB: `ToRasterFromSamples(Decode)` / `TryDecode` | 249.0 (26.1) | 86.8 (9.1) | **191.8 (20.1)** | none |
+| Facade, 16-bit RGB | 335.6 (35.2) | 173.4 (18.2) | **221.1 (23.2)** | none |
+
+At reduce 1 the same: mask 29.2 / 7.7 old, 24.4 / 2.9 new; four components 80.6 / 30.5 old, 61.5 / 11.4 new; facade RGB8
+63.0 / 22.4 old, 48.6 new; facade RGB16 85.1 / 44.5 old, 56.4 new.
+
+| 30 rounds, reduce 0, gen-2 collections (run 1 / run 2) | old, no scratch | old, 256 MB scratch | new, no scratch | new, 256 MB scratch |
+|---|---|---|---|---|
+| Soft mask | 12 / 12 | 3 / 3 | 11 / 11 | **0 / 0** |
+| Four components | 30 / 30 | 9 / 9 | 29 / 29 | **2 / 2** |
+| Facade RGB8 | 19 / 20 | 8 / 8 | 18 / 17 | none |
+| Facade RGB16 | 30 / 30 | 11 / 12 | 22 / 22 | none |
+
+What the figures say: without a scratch the new routes save the interleaved array (about 19 MB for the mask's 2 bytes a
+pixel, 76 MB for four components, 57 MB for RGB8, 115 MB for RGB16); with a scratch a mask or CMYK decode allocates close
+to its output alone (1.1 and 4.2 bytes a pixel). The facade's saving is a quarter to a third; a scratch for it would
+save more (the old route with one allocates 9.1 bytes a pixel against 20.1) and is not offered. A 16-bit RGB decode took
+about 3.6 s here, nearly all tier-1, which these changes do not touch.
+
+Mutation record: `tests/mutation/lists/jpeg2000-pixels.py` holds 14 deliberate bugs in the pixel passes (grey: a scalar tail
+and a vector body one short; `PixelLevel`: truncating instead of rounding, the shift left out, a clamp rail one low;
+CMYK: a tail one short, components swapped, the fourth byte left at 255, truncation; the raster: the `+ max / 2` left
+out, 16-bit samples scaled, red and green swapped under a pending ICT, a tail one short, UInt16 in the other byte
+order), each introduced alone. Each leg ran two locally with `--only` and the tests caught them; the whole list runs in CI's `Mutation check`.
+`mutate.py` gained a list-level `FILTER` and runs in the repo the list lives in.
 ## 4.2
 
 **JPEG 2000: a decode's large arrays kept for the next (`Jpeg2000Scratch`).** Additive; no pixel changes.
