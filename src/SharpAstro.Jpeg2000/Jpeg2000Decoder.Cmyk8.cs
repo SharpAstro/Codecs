@@ -18,7 +18,7 @@ public static partial class Jpeg2000Decoder
 {
     /// <summary>
     /// Decodes an image of four 8-bit components (the CMYK a PDF's <c>/JPXDecode</c> carries) straight to four bytes a
-    /// pixel at <paramref name="reduce"/> levels down (as <see cref="Decode(ReadOnlySpan{byte}, int)"/>), or gives null
+    /// pixel at <paramref name="reduce"/> levels down (as <see cref="Decode(ReadOnlySpan{byte}, int)"/>), or gives null (also for components that mix 5/3 and 9/7)
     /// for any other image, decided from the header before anything is decoded.
     /// <para>
     /// The bytes are what <see cref="Decode(ReadOnlySpan{byte}, int)"/>'s samples give as bytes, one for one, a

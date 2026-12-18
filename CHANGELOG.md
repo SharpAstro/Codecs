@@ -62,11 +62,14 @@ save more (the old route with one allocates 9.1 bytes a pixel against 20.1) and 
 about 3.6 s here, nearly all tier-1, which these changes do not touch.
 
 Mutation record: `tests/mutation/lists/jpeg2000-pixels.py` holds 14 deliberate bugs in the pixel passes (grey: a scalar tail
-and a vector body one short; `PixelLevel`: truncating instead of rounding, the shift left out, a clamp rail one low;
+and a vector loaded twice; `PixelLevel`: truncating instead of rounding, the shift left out, a clamp rail one low;
 CMYK: a tail one short, components swapped, the fourth byte left at 255, truncation; the raster: the `+ max / 2` left
 out, 16-bit samples scaled, red and green swapped under a pending ICT, a tail one short, UInt16 in the other byte
 order), each introduced alone. Each leg ran two locally with `--only` and the tests caught them; the whole list runs in CI's `Mutation check`.
-`mutate.py` gained a list-level `FILTER` and runs in the repo the list lives in.
+`mutate.py` gained a list-level `FILTER`; its `codecs` tests run in the repository the script sits in, file edits in the list's.
+
+Known gap: `DecodeCmyk8` returns null for four 8-bit components that mix 5/3 and 9/7 (a `COC` can do this), as `DecodeRgba8` does; `Decode` still handles such an image.
+
 ## 4.2
 
 **JPEG 2000: a decode's large arrays kept for the next (`Jpeg2000Scratch`).** Additive; no pixel changes.

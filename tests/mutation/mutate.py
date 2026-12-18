@@ -5,8 +5,9 @@
 A list (tests/mutation/lists/*.py, here and in Fonts.Lib) defines M, a list of
 (name, file, tests, old, new): `file` is relative to the repository the list is in, `old` must be found in it
 exactly once, and `tests` says which tests have to fail: 'codecs', 'fonts', or 'both' (Codecs first, then Fonts.Lib).
-A list may also set FILTER, the `dotnet test` filter for its 'codecs' tests (default: the SVG tests), which run in the
-repository the list is in. The repositories are expected side by side (Codecs/ and Fonts.Lib/ in one folder), so that Fonts.Lib builds against
+A list may also set FILTER, the `dotnet test` filter for its 'codecs' tests (default: the SVG tests). The 'codecs'
+tests run in the repository THIS SCRIPT is in (Codecs, or a flight's plane of it), also when a Fonts.Lib list runs
+it; file edits are made in the repository the list is in. The repositories are expected side by side (Codecs/ and Fonts.Lib/ in one folder), so that Fonts.Lib builds against
 the Codecs source and a bug in the reader reaches its tests.
 
 Every bug is a rebuild and a test run, a minute or more each: the whole of a list is for CI
@@ -22,10 +23,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))      # the folder that holds Codecs/ and Fonts.Lib/
 DEFAULT_FILTER = 'FullyQualifiedName~Svg|FullyQualifiedName~VectorScene'
-REPO_ROOT = os.path.dirname(os.path.dirname(HERE))     # the repository this script is in; main() sets it from the list
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))     # the repository this script is in: where the 'codecs' tests run
 TESTS = {
-    # The 'codecs' tests run in the repository the list is in (a flight's folder is not named Codecs), with the
-    # list's FILTER, or the SVG one.
+    # The 'codecs' tests run in the repository this script is in (a flight's folder is not named Codecs, and
+    # Fonts.Lib's lists run Codecs/tests/mutation/mutate.py), with the list's FILTER, or the SVG one.
     'codecs': (None, ['dotnet', 'test', 'tests/SharpAstro.Codecs.Tests/SharpAstro.Codecs.Tests.csproj', '-c', 'Release',
                       '--filter', DEFAULT_FILTER]),
     'fonts': ('Fonts.Lib', ['dotnet', 'test', 'tests/SharpAstro.Fonts.Tests', '-c', 'Release',
@@ -84,8 +85,6 @@ def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(listed))))   # <repo>/tests/mutation/lists/x.py
     scope = {}
     exec(compile(open(listed, encoding='utf-8').read(), listed, 'exec'), scope)
-    global REPO_ROOT
-    REPO_ROOT = repo_root
     TESTS['codecs'][1][TESTS['codecs'][1].index('--filter') + 1] = scope.get('FILTER', DEFAULT_FILTER)
     index, count = (int(x) for x in args.shard.split('/'))
     bugs = [b for i, b in enumerate(scope['M']) if i % count == index]
