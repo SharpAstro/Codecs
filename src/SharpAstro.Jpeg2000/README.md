@@ -22,6 +22,10 @@ ushort[] samples = image.Samples;     // interleaved components
 byte[] eightBit = image.To8Bit();     // shifted down to 8 bits, not rescaled
 
 Jpeg2000Image half = Jpeg2000Decoder.Decode(jp2, reduce: 1);   // each side halved, finest level never decoded
+
+// For a display: 8-bit grey or RGB straight to RGBA (null for anything else), with no interleaved samples between.
+if (Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1) is { } rgba)
+    Upload(rgba.Rgba, rgba.Width, rgba.Height);
 ```
 
 `ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.

@@ -121,7 +121,7 @@ public sealed record Jpeg2000Info(
 /// the header.
 /// </para>
 /// </summary>
-public static class Jpeg2000Decoder
+public static partial class Jpeg2000Decoder
 {
     /// <summary>
     /// True when <paramref name="data"/> begins with a raw JPEG 2000 codestream
@@ -251,6 +251,35 @@ public static class Jpeg2000Decoder
     {
         var tHeader = stats is null ? 0 : Stopwatch.GetTimestamp();
         var header = CodestreamReader.Read(data);
+        var planes = DecodePlanes(data, header, reduce, stats, tHeader, deferIct: false);
+
+        var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
+        var result = LevelShift(planes.Integers, planes.Reals, planes.Bounds, planes.BitDepth);
+        if (stats is not null)
+        {
+            stats.ConvertMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tConvert);
+            stats.OutputBytes = (long)result.Samples.Length * sizeof(ushort);
+            stats.Note(stats.OutputBytes);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// What the wavelet leaves: each component's samples at the decoded resolution, before the level shift. A 5/3
+    /// component is in <see cref="Integers"/>, a 9/7 one in <see cref="Reals"/>, the other slot null.
+    /// </summary>
+    /// <param name="IctPending">The 9/7 colour transform is still to be applied (the RGBA8 path fuses it).</param>
+    internal sealed record Planes(int[]?[] Integers, float[]?[] Reals, Rect Bounds, int BitDepth, bool IctPending);
+
+    /// <summary>
+    /// Header to wavelet: tier-2 over the tile-part, then each component's tier-1 and inverse wavelet, then the
+    /// component transform (unless <paramref name="deferIct"/> and it is the 9/7 one, which the caller applies).
+    /// </summary>
+    private static Planes DecodePlanes(
+        ReadOnlySpan<byte> data, CodestreamHeader header, int reduce, Jpeg2000DecodeStats? stats, long tHeader,
+        bool deferIct)
+    {
         var siz = header.Siz;
 
         // A component can have its own number of decomposition levels (COC), and every component
@@ -262,13 +291,18 @@ public static class Jpeg2000Decoder
         var budget = new Jpeg2000SampleBudget(
             Jpeg2000Limits.BudgetFor(siz.Width, siz.Height, siz.Components.Length));
 
+        // Cut 6: a component's band arrays and the wavelet's spare buffer are handed to the next component (see
+        // DecodeArrays), so they are allocated once per decode, not once per component.
+        var arrays = InverseWavelet.Level >= 6 ? new DecodeArrays() : null;
+
         var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
         if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
         var components = new TileComponent[siz.Components.Length];
         for (var c = 0; c < components.Length; c++)
         {
             components[c] = TileComponent.Build(
-                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce);
+                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce,
+                deferBandArrays: arrays is not null);
         }
 
         var part = header.TileParts[0];
@@ -291,6 +325,8 @@ public static class Jpeg2000Decoder
         for (var c = 0; c < components.Length; c++)
         {
             var tile = components[c];
+            if (arrays is not null) TakeBandArrays(tile, arrays);
+
             var tBlocks = stats is null ? 0 : Stopwatch.GetTimestamp();
             for (var r = 0; r < tile.DecodedResolutions; r++)
             {
@@ -316,8 +352,9 @@ public static class Jpeg2000Decoder
 
             var decodedBounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
             budget.Charge(decodedBounds.Width, decodedBounds.Height);
-            if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions);
-            else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions);
+            if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions, arrays);
+            else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions, arrays);
+            if (arrays is not null) GiveBackBandArrays(tile, arrays);
             if (stats is not null)
             {
                 waveletTicks += Stopwatch.GetTimestamp() - tWavelet;
@@ -338,25 +375,48 @@ public static class Jpeg2000Decoder
         // level shift. The reader has already checked that components 0 to 2
         // share one wavelet, which picks RCT for the 5/3 and ICT for the 9/7.
         var tTransform = stats is null ? 0 : Stopwatch.GetTimestamp();
+        var ictPending = false;
         if (header.MultipleComponentTransform)
         {
-            if (components[0].Irreversible) ComponentTransform.InverseIct(reals[0], reals[1], reals[2]);
-            else ComponentTransform.InverseRct(integers[0], integers[1], integers[2]);
+            if (!components[0].Irreversible) ComponentTransform.InverseRct(integers[0], integers[1], integers[2]);
+            else if (deferIct) ictPending = true;
+            else ComponentTransform.InverseIct(reals[0], reals[1], reals[2]);
         }
 
-        var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
-        if (stats is not null) stats.ComponentTransformMs = Jpeg2000DecodeStats.Ms(tConvert - tTransform);
+        if (stats is not null) stats.ComponentTransformMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTransform);
         var first = components[0];
-        var result = LevelShift(
-            integers, reals, first.Resolutions[first.DecodedResolutions - 1].Bounds, siz.Components[0].BitDepth);
-        if (stats is not null)
-        {
-            stats.ConvertMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tConvert);
-            stats.OutputBytes = (long)result.Samples.Length * sizeof(ushort);
-            stats.Note(stats.OutputBytes);
-        }
+        return new Planes(
+            integers, reals, first.Resolutions[first.DecodedResolutions - 1].Bounds, siz.Components[0].BitDepth,
+            ictPending);
+    }
 
-        return result;
+    /// <summary>The decoded subbands' arrays, zeroed (tier-1 writes only non-zero coefficients), from the decode's free list.</summary>
+    private static void TakeBandArrays(TileComponent tile, DecodeArrays arrays)
+    {
+        for (var r = 0; r < tile.DecodedResolutions; r++)
+        {
+            foreach (var band in tile.Resolutions[r].Bands)
+            {
+                var area = checked((int)band.Bounds.Area);
+                if (band.Irreversible) band.Values = arrays.Rent<float>(area, zeroed: true);
+                else band.Coefficients = arrays.Rent<int>(area, zeroed: true);
+            }
+        }
+    }
+
+    /// <summary>After the wavelet has read them: the subbands' arrays go back for the next component.</summary>
+    private static void GiveBackBandArrays(TileComponent tile, DecodeArrays arrays)
+    {
+        for (var r = 0; r < tile.DecodedResolutions; r++)
+        {
+            foreach (var band in tile.Resolutions[r].Bands)
+            {
+                arrays.Return(band.Values);
+                arrays.Return(band.Coefficients);
+                band.Values = [];
+                band.Coefficients = [];
+            }
+        }
     }
 
     /// <summary>
@@ -378,7 +438,7 @@ public static class Jpeg2000Decoder
     /// </summary>
     /// <param name="integers">Each reversible component's samples, null for an irreversible one.</param>
     /// <param name="reals">Each irreversible component's samples, null for a reversible one.</param>
-    private static Jpeg2000Image LevelShift(int[]?[] integers, float[]?[] reals, Rect bounds, int bitDepth)
+    internal static Jpeg2000Image LevelShift(int[]?[] integers, float[]?[] reals, Rect bounds, int bitDepth)
     {
         var shift = 1 << (bitDepth - 1);
         var maximum = (1 << bitDepth) - 1;

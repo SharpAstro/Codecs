@@ -14,6 +14,38 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.1
+
+**JPEG 2000 straight to RGBA, with a little over half the allocation.** Additive; no pixel changes.
+
+- **`Jpeg2000Decoder.DecodeRgba8(data, reduce)`** decodes an 8-bit grey or RGB image (not sYCC) straight to 8-bit
+  RGBA, or gives null for any other (decode that with `Decode` and convert). The pixels are `Decode`'s samples
+  widened (grey to R = G = B, alpha 255), byte for byte, but nothing lies between the wavelet and them: one pass
+  rounds, shifts and clamps each pixel from the planes and writes it as a 32-bit word, the 9/7 colour transform (ICT)
+  applied in the same pass, vectorised (it was a scalar pass of its own). There is no interleaved `ushort[]` (six
+  bytes a pixel for RGB) and no second conversion. `Jpeg2000ImageDecoder.TryDecodeIntoRgba8` (so the facade and
+  `RgbaImage.TryDecode<Jpeg2000ImageDecoder>`) writes such an image straight into the destination the same way.
+- **A decode allocates its band arrays once, not once per component**: a component's band arrays and the wavelet's
+  spare buffer go back to a free list of the decode's own once its wavelet has run, and the next component of the same
+  size takes them (zeroed again where tier-1 relies on zeros). Nothing outlives the decode: it is not a pool, so an
+  idle process holds no decoder memory. Cut 6 of `InverseWavelet.Level`, held equal to cut 5 on every fixture.
+
+Measured on the Internet Archive scan in the viewer's corpus (`ia-mrc-jbig2-smask`: six 8-bit RGB 9/7 images, the
+three large ones about 2400 x 4000), decoding all six to RGBA 30 rounds in one process over 300 MB of small live
+objects, two processes each, alternating, on a machine under other load. Allocation and collection counts do not
+depend on load; the times do.
+
+| Per round | 3.47 + the viewer's conversion | 4.1 `DecodeRgba8` |
+|---|---|---|
+| Allocated | 1,134 MB | 645 MB |
+| Gen-2 collections, 30 rounds | 88 | 49, 50 |
+| CPU, collector included | 496, 508 ms | 277, 299 ms |
+| Median wall time | 375, 396 ms | 233, 251 ms |
+| Peak working set | 1,652 MB | 1,337, 1,365 MB |
+
+What a 3-component 9/7 decode of A pixels still allocates is about 21A bytes: three result planes (12A, the ICT needs
+all three), one component's band arrays (4A), the spare buffer (A) and the RGBA (4A).
+
 ## 4.0
 
 **One colour type for the stack, and an image decoded straight into an `RgbaImage`.** Breaking: `SharpAstro.Vector`'s

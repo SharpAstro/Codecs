@@ -45,7 +45,7 @@ internal static class InverseWavelet
     /// levels: all of them for the full image, fewer for a reduced one.
     /// </summary>
     /// <returns>The samples, row-major over that resolution level's bounds.</returns>
-    public static int[] Reconstruct(TileComponent tile, int resolutions)
+    public static int[] Reconstruct(TileComponent tile, int resolutions, DecodeArrays? arrays = null)
     {
         // Resolution 0 is the LL band verbatim — for a codestream with no
         // decomposition at all, this is the whole answer.
@@ -53,7 +53,7 @@ internal static class InverseWavelet
         if (resolutions == 1) return (int[])lowPass.Coefficients.Clone();
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
-        var (result, other) = Buffers<int>(tile, resolutions);
+        var (result, other) = Buffers<int>(tile, resolutions, arrays);
         var current = FirstInput(result, other, resolutions);
         lowPass.Coefficients.CopyTo(current, 0);
         var currentBounds = lowPass.Bounds;
@@ -71,6 +71,7 @@ internal static class InverseWavelet
             currentBounds = resolution.Bounds;
         }
 
+        arrays?.Return(other);
         return result;
     }
 
@@ -85,13 +86,13 @@ internal static class InverseWavelet
     /// </para>
     /// </summary>
     /// <returns>The samples, row-major over that resolution level's bounds, before rounding.</returns>
-    public static float[] ReconstructIrreversible(TileComponent tile, int resolutions)
+    public static float[] ReconstructIrreversible(TileComponent tile, int resolutions, DecodeArrays? arrays = null)
     {
         var lowPass = tile.Resolutions[0].Bands[0];
         if (resolutions == 1) return (float[])lowPass.Values.Clone();
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
-        var (result, other) = Buffers<float>(tile, resolutions);
+        var (result, other) = Buffers<float>(tile, resolutions, arrays);
         var current = FirstInput(result, other, resolutions);
         lowPass.Values.CopyTo(current, 0);
         var currentBounds = lowPass.Bounds;
@@ -107,6 +108,7 @@ internal static class InverseWavelet
             currentBounds = resolution.Bounds;
         }
 
+        arrays?.Return(other);
         return result;
     }
 
@@ -116,9 +118,17 @@ internal static class InverseWavelet
     /// the other holds at most the level below it, a quarter as much. Two full-size buffers cost a
     /// lossy decode a quarter more memory than it had needed when every level got a fresh array.
     /// </summary>
-    private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions) =>
-        (Allocate<T>(tile.Resolutions[resolutions - 1].Bounds.Area),
-         Allocate<T>(Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area)));
+    /// <summary>
+    /// The level's output and its spare: the result is the component's samples and outlives the decode; the spare is
+    /// needed only while the levels run, so it comes from the decode's <paramref name="arrays"/> when there are any
+    /// (the next component of the same size takes it again) and is handed back at the end.
+    /// </summary>
+    private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions, DecodeArrays? arrays)
+    {
+        var spare = Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area);
+        return (Allocate<T>(tile.Resolutions[resolutions - 1].Bounds.Area),
+                arrays?.Rent<T>(checked((int)spare), zeroed: Level < 5) ?? Allocate<T>(spare));
+    }
 
     /// <summary>
     /// A plane no one reads before writing (cut 5): each level writes every cell of its own area (the 9/7
@@ -325,7 +335,8 @@ internal static class InverseWavelet
     /// Which form of the 9/7 level runs: 0 is the reference (interleave the level, filter each row in place
     /// with the scalar <see cref="Filter97"/>, five column sweeps, scalar convert, zeroed arrays), and each
     /// number above it adds one cut from Codecs #114 (1 the interleave folded into the row pass, 2 the vector
-    /// row filter, 3 the fused vertical pipeline, 4 the vector convert, 5 uninitialised planes). Production is
+    /// row filter, 3 the fused vertical pipeline, 4 the vector convert, 5 uninitialised planes; 6, from Codecs 4.1,
+    /// the band arrays and the spare buffer handed from one component to the next, <see cref="DecodeArrays"/>). Production is
     /// always the newest; the number is only ever set by a test, so a machine that runs one form cannot let
     /// the other rot. (The A/B timing of the cuts used an environment variable for the same switch, removed.)
     /// </summary>
