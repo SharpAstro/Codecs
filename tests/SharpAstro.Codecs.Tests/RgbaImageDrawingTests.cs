@@ -4,12 +4,13 @@ using Xunit;
 namespace SharpAstro.Codecs.Tests;
 
 /// <summary>
-/// <see cref="RgbaImage"/>'s line, polyline and ellipse drawing is DIR.Lib's RgbaImageRenderer drawing, moved
-/// with plain parameters. <see cref="Reference"/> is that code as it was (DIR.Lib 2486c72), with its
-/// <c>RectInt</c> spelled out as four ints in the same constructor order (LowerRight first, UpperLeft second:
-/// the easy place for an off-by-one) and <c>FillRectangle</c> as <c>FillRect</c>; every case is held to it
-/// byte for byte on a plain, a clipped and a quarter-turned image, opaque and translucent. A few pixel
-/// facts are counted by hand, so a change made to both copies is still caught.
+/// <see cref="RgbaImage"/>'s line, polyline and dash drawing is DIR.Lib's RgbaImageRenderer drawing, moved with plain
+/// parameters, and <see cref="Reference"/> keeps that code as it was (DIR.Lib 2486c72): every line case is held to it
+/// byte for byte on a plain, a clipped and a quarter-turned image, opaque and translucent. The ellipses follow one rule
+/// since 4.4, a pixel is drawn when its centre is in the shape, which DIR.Lib's ellipses missed by half a pixel;
+/// <see cref="Reference"/> applies that rule a pixel at a time. A few pixel facts are counted by hand, and an ellipse's
+/// symmetry, its box and its single blend are checked apart from the reference, so a change made to both copies is
+/// still caught.
 /// </summary>
 public class RgbaImageDrawingTests
 {
@@ -159,7 +160,7 @@ public class RgbaImageDrawingTests
             Assert.False(plain.Pixels.AsSpan().SequenceEqual(Surface("plain").Pixels));
     }
 
-    // ---- ellipses
+    // ---- ellipses: a pixel is drawn when its centre is in the shape
 
     private static IEnumerable<(int X0, int Y0, int X1, int Y1)> Boxes()
     {
@@ -179,7 +180,7 @@ public class RgbaImageDrawingTests
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void DrawEllipse_IsWhatTheRendererDrew(string mode, bool opaque)
+    public void DrawEllipse_IsTheRingBetweenTheEllipseGrownAndShrunkByHalfTheStroke(string mode, bool opaque)
     {
         foreach (var (x0, y0, x1, y1) in Boxes())
             foreach (var sw in new[] { 1f, 0f, 0.5f, 2f, 3f, 3.9f, 5f, 9f })
@@ -190,7 +191,7 @@ public class RgbaImageDrawingTests
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void FillEllipse_IsWhatTheRendererDrew(string mode, bool opaque)
+    public void FillEllipse_TakesThePixelsWhoseCentresAreInside(string mode, bool opaque)
     {
         foreach (var (x0, y0, x1, y1) in Boxes())
             AssertSame(mode, opaque, (img, c) => img.FillEllipse(x0, y0, x1, y1, c), (r, c) => r.FillEllipse(x0, y0, x1, y1, c));
@@ -206,11 +207,82 @@ public class RgbaImageDrawingTests
         Assert.True(a.Pixels.AsSpan().SequenceEqual(b.Pixels));
     }
 
+    private static readonly (string Name, Action<RgbaImage, RGBAColor32, int, int, int, int> Draw)[] EllipseDraws =
+    [
+        ("fill", (img, c, x0, y0, x1, y1) => img.FillEllipse(x0, y0, x1, y1, c)),
+        ("stroke 1", (img, c, x0, y0, x1, y1) => img.DrawEllipse(x0, y0, x1, y1, c, 1f)),
+        ("stroke 2", (img, c, x0, y0, x1, y1) => img.DrawEllipse(x0, y0, x1, y1, c, 2f)),
+        ("stroke 3", (img, c, x0, y0, x1, y1) => img.DrawEllipse(x0, y0, x1, y1, c, 3f)),
+    ];
+
+    public static TheoryData<int, int> Sizes => new() { { 6, 6 }, { 7, 7 }, { 10, 6 }, { 9, 14 }, { 2, 2 }, { 3, 2 }, { 41, 17 }, { 100, 60 }, { 101, 61 } };
+
+    [Theory]
+    [MemberData(nameof(Sizes))]
+    public void AnEllipse_IsTheSameMirroredAboutItsBoxCentre(int w, int h)
+    {
+        foreach (var (name, draw) in EllipseDraws)
+        {
+            var image = new RgbaImage(Size, Size);
+            draw(image, Opaque, 20, 30, 20 + w, 30 + h);
+            var lit = Lit(image).ToHashSet();
+            foreach (var (x, y) in lit)
+            {
+                Assert.True(lit.Contains((40 + w - 1 - x, y)), $"{name}, {w} x {h}: ({x}, {y}) has no mirror across");
+                Assert.True(lit.Contains((x, 60 + h - 1 - y)), $"{name}, {w} x {h}: ({x}, {y}) has no mirror down");
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Sizes))]
+    public void AFillOrAStrokeOfOne_StaysInsideItsBox(int w, int h)
+    {
+        foreach (var (name, draw) in EllipseDraws.Take(2))
+        {
+            var image = new RgbaImage(Size, Size);
+            draw(image, Opaque, 20, 30, 20 + w, 30 + h);
+            foreach (var (x, y) in Lit(image))
+                Assert.True(x >= 20 && x < 20 + w && y >= 30 && y < 30 + h, $"{name}, {w} x {h}: ({x}, {y}) is outside the box");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Sizes))]
+    public void ATranslucentEllipse_BlendsEachPixelOnce(int w, int h)
+    {
+        // On one backdrop, every pixel the shape covers comes out one colour. A pixel written twice comes out
+        // greener, which is how a translucent outline showed a darker spot wherever two of its spans met.
+        foreach (var (name, draw) in EllipseDraws)
+        {
+            var backdrop = Surface("plain");
+            var image = Surface("plain");
+            draw(image, Translucent, 20, 30, 20 + w, 30 + h);
+            var colours = new HashSet<uint>();
+            for (var i = 0; i < image.Pixels.Length; i += 4)
+            {
+                var v = BitConverter.ToUInt32(image.Pixels, i);
+                if (v != BitConverter.ToUInt32(backdrop.Pixels, i)) colours.Add(v);
+            }
+            Assert.True(colours.Count == 1, $"{name}, {w} x {h}: {colours.Count} colours where the shape blended");
+        }
+    }
+
+    [Fact]
+    public void AStrokeOfThree_IsThreePixelsWideAcrossTheMiddle()
+    {
+        // A circle in [10, 30), radius 10, centre 20. The stroke is centred on the edge, a pixel and a half either side
+        // of it, so the middle row takes the pixels whose centres are 8.5 to 11.5 from the centre: 9 to 11 and 28 to 30.
+        var image = new RgbaImage(40, 40);
+        image.DrawEllipse(10, 10, 30, 30, Opaque, 3f);
+        Assert.Equal([9, 10, 11, 28, 29, 30], Lit(image).Where(p => p.Y == 20).Select(p => p.X).ToArray());
+    }
+
     // ---- what the callers draw
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void WhatPlateSolveAnnotatorAndMetricSampleMapDraw_IsWhatTheRendererDrew(string mode, bool opaque)
+    public void WhatPlateSolveAnnotatorAndMetricSampleMapDraw_IsTheReference(string mode, bool opaque)
     {
         var line = new (float X, float Y)[] { (12.4f, 200.7f), (60.1f, 150.3f), (110.9f, 160.2f), (180.5f, 40.8f) };
         AssertSame(mode, opaque,
@@ -270,17 +342,15 @@ public class RgbaImageDrawingTests
     }
 
     [Fact]
-    public void AFilledEllipseInAFourByFourBox_IsTwelvePixels()
+    public void AFilledEllipseInAFourByFourBox_IsTwoFourFourAndTwoPixels()
     {
-        // Rows sample at y + 0.5 around cy = 2, so dy is -1.5, -0.5, 0.5, 1.5; the half widths are 1.32 and
-        // 1.94, and every row takes ceil(2 - w) = 1 to floor(2 + w) = 3 inclusive: columns 1 to 3, four rows.
+        // Centre (2, 2), half widths 2. Rows 0 and 3 have their centres 1.5 from the middle, where the half width is
+        // 2 sqrt(1 - 0.5625) = 1.32: columns 1 and 2 (centres 0.5 from the middle) are in, 0 and 3 (1.5) are not.
+        // Rows 1 and 2 (0.5 from the middle) have a half width of 1.94: all four columns.
         var image = new RgbaImage(8, 8);
         image.FillEllipse(0, 0, 4, 4, Opaque);
 
-        var expected = new List<(int, int)>();
-        for (var y = 0; y < 4; y++)
-            for (var x = 1; x <= 3; x++)
-                expected.Add((x, y));
+        List<(int, int)> expected = [(1, 0), (2, 0), (0, 1), (1, 1), (2, 1), (3, 1), (0, 2), (1, 2), (2, 2), (3, 2), (1, 3), (2, 3)];
         Assert.Equal(expected, Lit(image));
     }
 
@@ -307,46 +377,38 @@ public class RgbaImageDrawingTests
     }
 
     [Fact]
-    public void AThinEllipseInASixBySixBox_IsTheSixteenPixelsOfRadiusThree()
+    public void AThinEllipseInASixBySixBox_IsSixteenPixelsInsideTheBox()
     {
-        // Centre (3, 3), radius 3. The midpoint walk (d1 = -15.75, then 11.25 and 9 at x = 1 and 2; d2 = -15.75,
-        // then 29.25) emits the span x 0..1 at y = 3, the point x = 2 at y = 2, and x = 3 at y = 1, 0 and -1,
-        // each mirrored into four quadrants: rows 0 and 6 hold columns 2-4, rows 1 and 5 columns 1 and 5, rows 2
-        // to 4 columns 0 and 6.
+        // Centre (3, 3), radius 3, stroke 1: the pixels whose centres lie within 3.5 of the centre and not within 2.5.
+        // Rows 0 and 5 (centres 2.5 from the middle) take columns 1 to 4; rows 1 to 4 take columns 0 and 5.
         var image = new RgbaImage(8, 8);
         image.DrawEllipse(0, 0, 6, 6, Opaque);
 
         var expected = new List<(int, int)>();
-        foreach (var x in new[] { 2, 3, 4 }) expected.Add((x, 0));
-        foreach (var x in new[] { 1, 5 }) expected.Add((x, 1));
-        foreach (var y in new[] { 2, 3, 4 }) { expected.Add((0, y)); expected.Add((6, y)); }
-        foreach (var x in new[] { 1, 5 }) expected.Add((x, 5));
-        foreach (var x in new[] { 2, 3, 4 }) expected.Add((x, 6));
+        foreach (var x in new[] { 1, 2, 3, 4 }) expected.Add((x, 0));
+        foreach (var y in new[] { 1, 2, 3, 4 }) { expected.Add((0, y)); expected.Add((5, y)); }
+        foreach (var x in new[] { 1, 2, 3, 4 }) expected.Add((x, 5));
         Assert.Equal(expected.OrderBy(p => p.Item2).ThenBy(p => p.Item1).ToList(), Lit(image));
         Assert.Equal(16, expected.Count);
     }
 
     [Fact]
-    public void AThickEllipseOfStrokeThreeInASixBySixBox_IsTheRingBetweenRadiusFourAndTwo()
+    public void AThickEllipseOfStrokeThreeInASixBySixBox_IsTheRingBetweenFourAndAHalfAndOneAndAHalf()
     {
-        // Box (2, 2, 8, 8): centre (5, 5), radius 3, stroke 3 so half 1: outer 4, inner 2. Per row dy the outer
-        // half width is round(4 sqrt(1 - dy^2/16)) = 0, 3, 3, 4, 4 for |dy| = 4..0 and the inner is round(2
-        // sqrt(1 - dy^2/4)) = 2 at |dy| 1 and 0, with no hole at |dy| >= 2. Rows with no hole fill
-        // [cx - w, cx + w); the others fill [cx - 4, cx - 2) and [cx + 2, cx + 4). |dy| = 4 fills nothing.
+        // Box (2, 2, 8, 8): centre (5, 5), radius 3, stroke 3: the pixels whose centres lie within 4.5 of the centre and
+        // not within 1.5, half the stroke either side of the edge. Rows 1 and 8 take columns 2 to 7; rows 2, 3, 6 and 7
+        // columns 1 to 8; rows 4 and 5 columns 1 to 3 and 6 to 8.
         var image = new RgbaImage(10, 10);
         image.DrawEllipse(2, 2, 8, 8, Opaque, 3f);
 
         var expected = new List<(int, int)>();
-        for (var y = 2; y <= 8; y++)
+        for (var y = 1; y <= 8; y++)
         {
-            if (y is 2 or 3 or 7 or 8)
-                for (var x = 2; x <= 7; x++) expected.Add((x, y));
-            else
-                foreach (var x in new[] { 1, 2, 7, 8 }) expected.Add((x, y));
+            int[] xs = y is 1 or 8 ? [2, 3, 4, 5, 6, 7] : y is 4 or 5 ? [1, 2, 3, 6, 7, 8] : [1, 2, 3, 4, 5, 6, 7, 8];
+            foreach (var x in xs) expected.Add((x, y));
         }
-        expected = expected.OrderBy(p => p.Item2).ThenBy(p => p.Item1).ToList();
         Assert.Equal(expected, Lit(image));
-        Assert.Equal(36, expected.Count);
+        Assert.Equal(56, expected.Count);
     }
 
     [Fact]
@@ -376,13 +438,8 @@ public class RgbaImageDrawingTests
 
     // ---- the reference: DIR.Lib's drawing as it was
 
-    // DIR.Lib's RectInt(PointInt LowerRight, PointInt UpperLeft), spelled as ints in that order.
-    private readonly record struct Rect(int LrX, int LrY, int UlX, int UlY);
-
     private sealed class Reference(RgbaImage surface)
     {
-        private void FillRectangle(Rect r, RGBAColor32 color) => surface.FillRect(r.UlX, r.UlY, r.LrX, r.LrY, color);
-
         // RgbaImageRenderer.DrawLine, with Surface.FillRect written out
         public void DrawLine(float x0, float y0, float x1, float y1, RGBAColor32 color, int thickness = 1)
         {
@@ -519,143 +576,36 @@ public class RgbaImageDrawingTests
                 DrawLineDashed(points[i - 1].X, points[i - 1].Y, points[i].X, points[i].Y, color, dashLength, gapLength, thickness);
         }
 
-        // RgbaImageRenderer.DrawEllipse(in RectInt): rect.UpperLeft is (x0, y0), rect.LowerRight is (x1, y1)
-        public void DrawEllipse(int x0, int y0, int x1, int y1, RGBAColor32 strokeColor, float strokeWidth = 1f)
-        {
-            var icx = (x0 + x1) / 2;
-            var icy = (y0 + y1) / 2;
-            var irx = Math.Abs(x1 - x0) / 2;
-            var iry = Math.Abs(y1 - y0) / 2;
-            if (irx < 1 || iry < 1) return;
+        // The ellipses, since 4.4, by the rule a pixel at a time: a pixel is in the ellipse inscribed in [x0, x1) x [y0, y1)
+        // when its centre is. In doubled coordinates, where the box's centre is x0 + x1, its half width x1 - x0 and a pixel's
+        // centre 2x + 1, the test is exact integer arithmetic.
+        private static bool Inside(long p, long q, long a, long b) =>
+            a > 0 && b > 0 && (Int128)p * p * b * b + (Int128)q * q * a * a <= (Int128)a * a * b * b;
 
-            var sw = Math.Max(1, (int)strokeWidth);
-            var img = surface;
-
-            if (sw <= 1)
-            {
-                long rx2 = (long)irx * irx;
-                long ry2 = (long)iry * iry;
-                long twoRx2 = 2 * rx2;
-                long twoRy2 = 2 * ry2;
-
-                var x = 0;
-                var y = iry;
-                long px = 0;
-                long py = twoRx2 * y;
-
-                var spanX0 = 0;
-                var spanY = y;
-                var d1 = ry2 - rx2 * iry + rx2 / 4.0;
-                while (px < py)
-                {
-                    x++;
-                    px += twoRy2;
-                    if (d1 < 0)
-                    {
-                        d1 += ry2 + px;
-                    }
-                    else
-                    {
-                        EmitSpanDirect(img, icx, icy, spanX0, x - 1, spanY, strokeColor);
-                        y--;
-                        py -= twoRx2;
-                        d1 += ry2 + px - py;
-                        spanX0 = x;
-                        spanY = y;
-                    }
-                }
-                EmitSpanDirect(img, icx, icy, spanX0, x, spanY, strokeColor);
-
-                var d2 = ry2 * (x + 0.5) * (x + 0.5) + rx2 * (y - 1.0) * (y - 1.0) - rx2 * ry2;
-                while (y >= 0)
-                {
-                    y--;
-                    py -= twoRx2;
-                    if (d2 > 0)
-                    {
-                        d2 += rx2 - py;
-                    }
-                    else
-                    {
-                        x++;
-                        px += twoRy2;
-                        d2 += rx2 - py + px;
-                    }
-                    EmitSpanDirect(img, icx, icy, x, x, y, strokeColor);
-                }
-            }
-            else
-            {
-                // Renderer.DrawEllipse (the base class's thick path)
-                var halfSW = sw / 2;
-                var outerRx = irx + halfSW;
-                var outerRy = iry + halfSW;
-                var innerRx = Math.Max(0, irx - halfSW);
-                var innerRy = Math.Max(0, iry - halfSW);
-                ScanlineEllipseRing(icx, icy, outerRx, outerRy, innerRx, innerRy, strokeColor);
-            }
-        }
-
-        private static void EmitSpanDirect(RgbaImage img, int cx, int cy, int x0, int x1, int y, RGBAColor32 color)
-        {
-            img.FillRect(cx + x0, cy + y, cx + x1 + 1, cy + y + 1, color);
-            img.FillRect(cx + x0, cy - y, cx + x1 + 1, cy - y + 1, color);
-            img.FillRect(cx - x1, cy + y, cx - x0 + 1, cy + y + 1, color);
-            img.FillRect(cx - x1, cy - y, cx - x0 + 1, cy - y + 1, color);
-        }
-
-        // Renderer.ScanlineEllipseRing, its RectInt(new PointInt(LowerRight), new PointInt(UpperLeft)) calls kept
-        private void ScanlineEllipseRing(int cx, int cy, int outerRx, int outerRy, int innerRx, int innerRy, RGBAColor32 color)
-        {
-            for (var dy = -outerRy; dy <= outerRy; dy++)
-            {
-                var y = cy + dy;
-
-                var outerTerm = 1.0 - (double)(dy * dy) / (outerRy * outerRy);
-                if (outerTerm < 0) continue;
-                var outerHalfW = (int)Math.Round(outerRx * Math.Sqrt(outerTerm));
-
-                var innerTerm = innerRy > 0 ? 1.0 - (double)(dy * dy) / (innerRy * innerRy) : -1.0;
-                if (innerTerm <= 0 || innerRx < 1)
-                {
-                    FillRectangle(new Rect(cx + outerHalfW, y + 1, cx - outerHalfW, y), color);
-                }
-                else
-                {
-                    var innerHalfW = (int)Math.Round(innerRx * Math.Sqrt(innerTerm));
-
-                    if (outerHalfW > innerHalfW)
-                    {
-                        FillRectangle(new Rect(cx - innerHalfW, y + 1, cx - outerHalfW, y), color);
-                        FillRectangle(new Rect(cx + outerHalfW, y + 1, cx + innerHalfW, y), color);
-                    }
-                }
-            }
-        }
-
-        // RgbaImageRenderer.FillEllipse(in RectInt)
         public void FillEllipse(int x0, int y0, int x1, int y1, RGBAColor32 fillColor)
         {
-            var cx = (x0 + x1) * 0.5f;
-            var cy = (y0 + y1) * 0.5f;
-            var rx = (x1 - x0) * 0.5f;
-            var ry = (y1 - y0) * 0.5f;
-
-            if (rx <= 0 || ry <= 0) return;
-
-            var rxSq = rx * rx;
-            var rySq = ry * ry;
-
             for (var y = y0; y < y1; y++)
-            {
-                var dy = y + 0.5f - cy;
-                var xSpan = rxSq * (1 - dy * dy / rySq);
-                if (xSpan <= 0) continue;
-                var halfW = MathF.Sqrt(xSpan);
-                var left = (int)MathF.Ceiling(cx - halfW);
-                var right = (int)MathF.Floor(cx + halfW);
-                surface.FillRect(left, y, right + 1, y + 1, fillColor);
-            }
+                for (var x = x0; x < x1; x++)
+                    if (Inside(2L * x + 1 - x0 - x1, 2L * y + 1 - y0 - y1, x1 - x0, y1 - y0))
+                        surface.FillRect(x, y, x + 1, y + 1, fillColor);
+        }
+
+        // The stroke, a whole number of pixels and at least one, is centred on the edge: the ellipse grown by half of it,
+        // less the ellipse shrunk by half of it. The corners may come in either order; a box under 2 px draws nothing.
+        public void DrawEllipse(int x0, int y0, int x1, int y1, RGBAColor32 strokeColor, float strokeWidth = 1f)
+        {
+            var (l, r) = (Math.Min(x0, x1), Math.Max(x0, x1));
+            var (t, b) = (Math.Min(y0, y1), Math.Max(y0, y1));
+            if (r - l < 2 || b - t < 2) return;
+            var w = Math.Max(1, (int)strokeWidth);
+            for (var y = t - w; y < b + w; y++)
+                for (var x = l - w; x < r + w; x++)
+                {
+                    var p = 2L * x + 1 - l - r;
+                    var q = 2L * y + 1 - t - b;
+                    if (Inside(p, q, r - l + w, b - t + w) && !Inside(p, q, r - l - w, b - t - w))
+                        surface.FillRect(x, y, x + 1, y + 1, strokeColor);
+                }
         }
     }
 }
