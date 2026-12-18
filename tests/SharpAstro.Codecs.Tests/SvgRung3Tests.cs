@@ -622,9 +622,14 @@ public sealed class SvgRung3Tests
         }
         string body = $"<defs>{defs}</defs><rect width=\"50\" height=\"50\" fill=\"url(#p40)\"/>";
         body.Length.ShouldBeLessThan(8_000);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        Should.Throw<InvalidDataException>(() => Doc(body)).Message.ShouldContain("elements");
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(20));
+        var counts = new SvgReadCounts();
+        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), null, counts)).Message.ShouldContain("elements");
+        // The charge is what stopped it: the cached tiles' weights add up past the limit.
+        counts.ElementsCharged.ShouldBeGreaterThan(SvgReadOptions.Default.MaxElements);
+        // Each pattern is worked out once, so nothing walks the 2^40 leaves: the walk is the document itself, a few
+        // elements for the defs, the shape, and 41 patterns of two shapes each (about 130). 500 is far above that and
+        // far below the 2 million the limit would allow a walk of.
+        counts.ElementsWalked.ShouldBeLessThan(500);
 
         // A few levels are fine, and the paint really is shared.
         string few = body.Replace("url(#p40)", "url(#p3)");
@@ -656,9 +661,10 @@ public sealed class SvgRung3Tests
             }
             body = $"<defs>{defs}</defs><rect width=\"9\" height=\"9\" {property}=\"url(#m30)\"/>";
         }
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        Should.Throw<InvalidDataException>(() => Doc(body, options: Small)).Message.ShouldContain("elements");
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(20));
+        var counts = new SvgReadCounts();
+        Should.Throw<InvalidDataException>(() => SvgReader.Parse(Wrap(body), Small, counts)).Message.ShouldContain("elements");
+        // The charge that goes over the limit is the last one walked.
+        counts.ElementsWalked.ShouldBeLessThanOrEqualTo(Small.MaxElements + 1L);
     }
 
     [Fact]

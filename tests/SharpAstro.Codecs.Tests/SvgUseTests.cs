@@ -268,12 +268,17 @@ public sealed class SvgUseTests
     }
 
     [Fact]
-    public void TheDefaultLimits_StopADoublingChain_InGoodTime()
+    public void TheDefaultElementLimit_StopsADoublingChain_AtTheLimit()
     {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        Should.Throw<InvalidDataException>(() => Doc(Doubling(40, "<rect width=\"1\" height=\"1\"/>")));
-        // Measured at well under a second; the bound only says it is not minutes.
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(20));
+        // The default is pinned: a raised default would let the walk below run for minutes, so it fails here first.
+        SvgReadOptions.Default.MaxElements.ShouldBe(1 << 21);
+
+        var counts = new SvgReadCounts();
+        var thrown = Should.Throw<InvalidDataException>(() =>
+            SvgReader.Parse(SvgTestSupport.Wrap(Doubling(40, "<rect width=\"1\" height=\"1\"/>")), null, counts));
+        thrown.Message.ShouldContain("draws more than 2097152 elements");
+        // The work is the limit plus the one charge that went over it; nothing is walked after that.
+        counts.ElementsWalked.ShouldBe(SvgReadOptions.Default.MaxElements + 1L);
     }
 
     [Fact]
