@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using SharpAstro.Codecs.Abstractions;
 
 namespace SharpAstro.Jbig2;
@@ -33,11 +34,16 @@ namespace SharpAstro.Jbig2;
 /// neighbourhood occurs.
 /// </para>
 /// <para>
-/// This is the straightforward per-pixel formulation. It re-reads every template
-/// neighbour for every pixel rather than sliding the context along the row; a
-/// nominal-AT fast path is worthwhile future work, but correctness against the
-/// figures comes first and the slow form is the one that can be read against
-/// them.
+/// <see cref="Context"/> is the straightforward per-pixel formulation, written to
+/// be read against the figures: it re-reads every template neighbour for every
+/// pixel. The decode itself slides the context along the row instead
+/// (<see cref="DecodeRow"/>): with the nominal AT pixels, each template's cells
+/// on one row are a contiguous run of neighbours whose bits sit side by side in
+/// the context, MSB on the left, so a row's window is a shift register that
+/// takes one new pixel per step. A non-nominal AT pixel is read where it is and
+/// written over its nominal cell's bit. The two agree bit for bit
+/// (<c>Jbig2GenericRegionTests</c> holds the sliding context against
+/// <see cref="Context"/> for every template, nominal and moved AT pixels).
 /// </para>
 /// </summary>
 internal static class GenericRegionDecoder
@@ -118,6 +124,8 @@ internal static class GenericRegionDecoder
         var bitmap = new Jbig2Bitmap(width, height);
         var sltpContext = TypicalPredictionContexts[template];
         var ltp = 0;
+        var window = Window.Of(template);
+        var nominal = at[..expectedAt].SequenceEqual(NominalAt(template));
 
         for (var y = 0; y < height; y++)
         {
@@ -138,13 +146,106 @@ internal static class GenericRegionDecoder
                 }
             }
 
-            var row = y * width;
-            for (var x = 0; x < width; x++)
-                bitmap.Data[row + x] = (byte)mq.Decode(contexts, Context(bitmap, x, y, template, at));
+            DecodeRow(ref mq, contexts, bitmap, y, window, nominal ? default : at[..expectedAt], template);
         }
 
         return bitmap;
     }
+
+    /// <summary>
+    /// Where a template's cells sit, with its AT pixels at their nominal places: on
+    /// the row two above, the neighbours <c>x - Left2 .. x + Right2</c>, whose bits
+    /// start at <c>Shift2</c>; on the row above, <c>x - Left1 .. x + Right1</c> from
+    /// <c>Shift1</c>; on the current row, the <c>Count0</c> pixels left of x from
+    /// bit 0. <c>AtBits</c> are the bits the AT pixels own, in A1, A2, A3, A4 order.
+    /// </summary>
+    internal readonly record struct Window(
+        int Left2, int Right2, int Shift2, int Left1, int Right1, int Shift1, int Count0, int[] AtBits)
+    {
+        private static readonly Window[] Templates =
+        [
+            // Figure 4: row -2 is A4 (-2), -1..+1, A3 (+2); row -1 is A2 (-3), -2..+2, A1 (+3).
+            new(2, 2, 11, 3, 3, 4, 4, [4, 10, 11, 15]),
+            // Figure 5: row -2 is -1..+2; row -1 is -2..+2 then A1 (+3).
+            new(1, 2, 9, 2, 3, 3, 3, [3]),
+            // Figure 6: row -2 is -1..+1; row -1 is -2..+1 then A1 (+2).
+            new(1, 1, 7, 2, 2, 2, 2, [2]),
+            // Figure 7: no row -2; row -1 is -3..+1 then A1 (+2).
+            new(0, -1, 0, 3, 2, 4, 4, [4]),
+        ];
+
+        /// <summary>The window of GBTEMPLATE <paramref name="template"/>, 0..3.</summary>
+        public static Window Of(int template) => Templates[template];
+    }
+
+    /// <summary>
+    /// Decodes row <paramref name="y"/> of <paramref name="bitmap"/>, sliding the
+    /// template's context along it. With <paramref name="movedAt"/> empty the AT
+    /// pixels are nominal and sit inside the windows; otherwise each is read at its
+    /// own offset and replaces its nominal cell's bit, as <see cref="Context"/> does.
+    /// </summary>
+    private static void DecodeRow(
+        ref MqDecoder mq,
+        scoped Span<byte> contexts,
+        Jbig2Bitmap bitmap,
+        int y,
+        Window window,
+        scoped ReadOnlySpan<sbyte> movedAt,
+        int template)
+    {
+        var width = bitmap.Width;
+        var data = bitmap.Data;
+        var row = data.AsSpan(y * width, width);
+        // A row above the top, or a template that reads no row two above, reads as white.
+        ReadOnlySpan<byte> up1 = y >= 1 ? data.AsSpan((y - 1) * width, width) : default;
+        ReadOnlySpan<byte> up2 = y >= 2 && window.Right2 >= 0 ? data.AsSpan((y - 2) * width, width) : default;
+
+        var mask2 = (1 << (window.Left2 + window.Right2 + 1)) - 1;
+        var mask1 = (1 << (window.Left1 + window.Right1 + 1)) - 1;
+        var mask0 = (1 << window.Count0) - 1;
+        var (right2, right1, shift2, shift1) = (window.Right2, window.Right1, window.Shift2, window.Shift1);
+
+        // Prime each window as it stands one step left of x = 0: everything left of
+        // the region is white, so only the pixels from 0 to Right - 1 go in.
+        var w2 = 0;
+        for (var k = 0; k < right2; k++) w2 = (w2 << 1) | Pixel(up2, k);
+        var w1 = 0;
+        for (var k = 0; k < right1; k++) w1 = (w1 << 1) | Pixel(up1, k);
+        var w0 = 0;
+
+        if (movedAt.IsEmpty)
+        {
+            for (var x = 0; x < row.Length; x++)
+            {
+                w2 = ((w2 << 1) | Pixel(up2, x + right2)) & mask2;
+                w1 = ((w1 << 1) | Pixel(up1, x + right1)) & mask1;
+                var bit = mq.Decode(contexts, (w2 << shift2) | (w1 << shift1) | w0);
+                row[x] = (byte)bit;
+                w0 = ((w0 << 1) | bit) & mask0;
+            }
+
+            return;
+        }
+
+        var atBits = window.AtBits;
+        var keep = -1;
+        foreach (var b in atBits) keep &= ~(1 << b);
+        for (var x = 0; x < row.Length; x++)
+        {
+            w2 = ((w2 << 1) | Pixel(up2, x + right2)) & mask2;
+            w1 = ((w1 << 1) | Pixel(up1, x + right1)) & mask1;
+            var context = ((w2 << shift2) | (w1 << shift1) | w0) & keep;
+            for (var i = 0; i < atBits.Length; i++)
+                context |= bitmap.Get(x + movedAt[2 * i], y + movedAt[2 * i + 1]) << atBits[i];
+            var bit = mq.Decode(contexts, context);
+            row[x] = (byte)bit;
+            w0 = ((w0 << 1) | bit) & mask0;
+        }
+    }
+
+    /// <summary>A pixel of a row, white past either end of it (T.88 §6.2.5.2).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Pixel(ReadOnlySpan<byte> row, int x) => (uint)x < (uint)row.Length ? row[x] : 0;
 
     /// <summary>
     /// Forms the CONTEXT value for the pixel at (<paramref name="x"/>,

@@ -14,6 +14,27 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 3.47
+
+**`SharpAstro.Jbig2`: an arithmetic-coded generic region decodes 3.5x faster.** The three masks of an Internet Archive scan page
+(2455x4076, 2303x3857 and 2461x4042, each a page-sized generic region) took 141-183 ms each and now take 40-54 ms (medians of
+the second half of 20 decodes, three alternating rounds, on a Snapdragon X with another build running beside it). The output is
+byte-identical: the same hash of the decoded bits in every round, on all three.
+
+- **The context slides along the row** instead of being formed from sixteen bounds-checked reads per pixel. With the AT pixels at
+  their nominal offsets, each template's cells on one row are a contiguous run of neighbours whose bits sit side by side in the
+  context, so a row's window is a shift register that takes one pixel per step (`GenericRegionDecoder.Window`). A moved AT pixel
+  is read where it is and written over its nominal cell's bit, as `Context` does. `Context` stays, as the per-pixel form the spec
+  figures are read against. `SlidingContext_DecodesWhatThePerPixelContextDecodes` holds the two equal for every template, with
+  nominal and moved AT pixels, with and without TPGDON and at widths narrower than a window, over arbitrary coded bytes; breaking
+  the window by one pixel, or leaving a moved AT pixel's nominal bit in, fails it.
+- **A region is merged into the page a vector at a time** (`Jbig2Bitmap.Combine`), one loop per operator, instead of a
+  bounds-checked byte loop: a full-page combine was a third of the decode once the context slid. `Jbig2BitmapCombineTests` holds
+  every operator against T.88 §7.4.1.5 pixel by pixel, at placements that clip on every side.
+- **Tried and left out:** a pre-expanded MQ state table (one entry per packed context byte, the switch applied) made every mask
+  10-15 ms slower in the same alternating runs. The arithmetic decode itself is serial: each decision needs the interval the last
+  one left, and each pixel's context holds the pixel before it.
+
 ## 3.46
 
 **New package `SharpAstro.Raster`: a CPU RGBA drawing surface and an anti-aliased polygon rasteriser, moved out of DIR.Lib (Codecs #121).**
