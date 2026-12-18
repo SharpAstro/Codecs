@@ -14,6 +14,17 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.5
+
+**Jpeg: a YCbCr JPEG turns into RGBA sixteen pixels at a time.** No API change, and no pixel changes.
+
+- `JpegColor.YCbCrToRgbaRow` does its blocks of sixteen pixels in 128-bit vectors, in the same fixed-point maths as
+  the scalar loop (the same products, the same mask on the green chroma term, the same shift and clamp), and finishes
+  the row with the scalar loop. `JpegColorVectorTests` holds it to the scalar loop on all 16,777,216 (Y, Cb, Cr)
+  triples and at row lengths either side of a block.
+- Measured in pdf-viewer's CPU page renderer (2048 px, SE1 under load, so the times are rough): the images of a
+  JPEG-heavy sheet went from 558 to 370 ms under NativeAOT and from 479 to 351 ms under JIT.
+
 ## 4.4
 
 **Raster: an ellipse's pixels are those whose centres are inside it, and one span walk for lines and ellipses.**
