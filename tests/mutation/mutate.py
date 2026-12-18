@@ -5,7 +5,8 @@
 A list (tests/mutation/lists/*.py, here and in Fonts.Lib) defines M, a list of
 (name, file, tests, old, new): `file` is relative to the repository the list is in, `old` must be found in it
 exactly once, and `tests` says which tests have to fail: 'codecs', 'fonts', or 'both' (Codecs first, then Fonts.Lib).
-The repositories are expected side by side (Codecs/ and Fonts.Lib/ in one folder), so that Fonts.Lib builds against
+A list may also set FILTER, the `dotnet test` filter for its 'codecs' tests (default: the SVG tests), which run in the
+repository the list is in. The repositories are expected side by side (Codecs/ and Fonts.Lib/ in one folder), so that Fonts.Lib builds against
 the Codecs source and a bug in the reader reaches its tests.
 
 Every bug is a rebuild and a test run, a minute or more each: the whole of a list is for CI
@@ -20,20 +21,29 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))      # the folder that holds Codecs/ and Fonts.Lib/
+DEFAULT_FILTER = 'FullyQualifiedName~Svg|FullyQualifiedName~VectorScene'
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))     # the repository this script is in; main() sets it from the list
 TESTS = {
-    'codecs': ('Codecs', ['dotnet', 'test', 'tests/SharpAstro.Codecs.Tests/SharpAstro.Codecs.Tests.csproj', '-c', 'Release',
-                          '--filter', 'FullyQualifiedName~Svg|FullyQualifiedName~VectorScene']),
+    # The 'codecs' tests run in the repository the list is in (a flight's folder is not named Codecs), with the
+    # list's FILTER, or the SVG one.
+    'codecs': (None, ['dotnet', 'test', 'tests/SharpAstro.Codecs.Tests/SharpAstro.Codecs.Tests.csproj', '-c', 'Release',
+                      '--filter', DEFAULT_FILTER]),
     'fonts': ('Fonts.Lib', ['dotnet', 'test', 'tests/SharpAstro.Fonts.Tests', '-c', 'Release',
                             '--filter', 'FullyQualifiedName~SceneText|FullyQualifiedName~SceneEffects|FullyQualifiedName~SceneRasterizer']),
 }
 TIMEOUT = 1200   # seconds for one build and test run; a bug that makes a test hang counts as caught
 
 
+def workdir(kind):
+    repo = TESTS[kind][0]
+    return REPO_ROOT if repo is None else os.path.join(ROOT, repo)
+
+
 def run(kind, show=False):
     """(verdict, detail, skipped) of one test run. With `show`, failing tests' messages are printed."""
     repo, command = TESTS[kind]
     try:
-        p = subprocess.run(command, cwd=os.path.join(ROOT, repo), capture_output=True, text=True, timeout=TIMEOUT)
+        p = subprocess.run(command, cwd=workdir(kind), capture_output=True, text=True, timeout=TIMEOUT)
         out = p.stdout + p.stderr
     except subprocess.TimeoutExpired:
         return 'CAUGHT (timeout)', '', 0
@@ -47,7 +57,7 @@ def run(kind, show=False):
             # Again, with the logger that prints each failing test's message (its summary line is another, so
             # the verdict comes from the first run).
             try:
-                again = subprocess.run(command + ['--logger', 'console;verbosity=normal'], cwd=os.path.join(ROOT, repo),
+                again = subprocess.run(command + ['--logger', 'console;verbosity=normal'], cwd=workdir(kind),
                                        capture_output=True, text=True, timeout=TIMEOUT)
                 text = again.stdout + again.stderr
                 print(text[max(0, text.find('  Failed ') - 200):][:20000], flush=True)
@@ -59,7 +69,7 @@ def run(kind, show=False):
 
 
 def available(kind):
-    return os.path.isdir(os.path.join(ROOT, TESTS[kind][0]))
+    return os.path.isdir(workdir(kind))
 
 
 def main():
@@ -74,6 +84,9 @@ def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(listed))))   # <repo>/tests/mutation/lists/x.py
     scope = {}
     exec(compile(open(listed, encoding='utf-8').read(), listed, 'exec'), scope)
+    global REPO_ROOT
+    REPO_ROOT = repo_root
+    TESTS['codecs'][1][TESTS['codecs'][1].index('--filter') + 1] = scope.get('FILTER', DEFAULT_FILTER)
     index, count = (int(x) for x in args.shard.split('/'))
     bugs = [b for i, b in enumerate(scope['M']) if i % count == index]
     if args.only:
@@ -88,7 +101,7 @@ def main():
         kinds = sorted({k for b in bugs for k in (('codecs', 'fonts') if b[2] == 'both' else (b[2],))})
         for kind in kinds:
             if not available(kind):
-                results.append(('(unmutated, %s)' % kind, 'NOT RUN', TESTS[kind][0] + ' is not beside this repository'))
+                results.append(('(unmutated, %s)' % kind, 'NOT RUN', os.path.basename(workdir(kind)) + ' is not beside this repository'))
                 continue
             verdict, detail, skipped = run(kind, show=True)
             good = verdict == 'MISSED'
@@ -114,7 +127,7 @@ def main():
             verdict, detail = 'MISSED', ''
             for kind in (('codecs', 'fonts') if tests == 'both' else (tests,)):
                 if not available(kind):
-                    detail = (detail + '; ' if detail else '') + TESTS[kind][0] + ' is not beside this repository, its tests did not run'
+                    detail = (detail + '; ' if detail else '') + os.path.basename(workdir(kind)) + ' is not beside this repository, its tests did not run'
                     continue
                 verdict, detail, _ = run(kind)
                 if verdict != 'MISSED':
