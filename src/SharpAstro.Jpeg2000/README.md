@@ -64,5 +64,3 @@ scratch.Release();
 `ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.
 
 Pure managed, AOT compatible, `net10.0`, released in lockstep with the other SharpAstro codecs. Public domain ([Unlicense](https://github.com/SharpAstro/Codecs/blob/master/UNLICENSE)). What each codec does and does not support is in [CODECS.md](https://github.com/SharpAstro/Codecs/blob/master/CODECS.md); more in the [Codecs repository](https://github.com/SharpAstro/Codecs).
-
-The facade (`TryDecode`) now decodes straight from the wavelet's planes into its raster: each sample is written once, with no interleaved `ushort[]` and no second copy.
