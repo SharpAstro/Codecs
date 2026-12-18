@@ -26,6 +26,12 @@ Jpeg2000Image half = Jpeg2000Decoder.Decode(jp2, reduce: 1);   // each side halv
 // For a display: 8-bit grey or RGB straight to RGBA (null for anything else), with no interleaved samples between.
 if (Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1) is { } rgba)
     Upload(rgba.Rgba, rgba.Width, rgba.Height);
+
+// Many decodes on one thread: one scratch keeps the planes and band arrays, so a repeat of a size allocates
+// about its RGBA alone. One per thread; RetainedBytes says what it holds, Release() drops it.
+var scratch = new Jpeg2000Scratch(maxRetainedBytes: 256L << 20);
+var again = Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1, scratch);
+scratch.Release();
 ```
 
 `ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.

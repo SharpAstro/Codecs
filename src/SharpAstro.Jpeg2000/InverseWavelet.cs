@@ -50,12 +50,12 @@ internal static class InverseWavelet
         // Resolution 0 is the LL band verbatim — for a codestream with no
         // decomposition at all, this is the whole answer.
         var lowPass = tile.Resolutions[0].Bands[0];
-        if (resolutions == 1) return (int[])lowPass.Coefficients.Clone();
+        if (resolutions == 1) return Copy(lowPass.Coefficients, lowPass.Bounds, free);
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
         var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
-        lowPass.Coefficients.CopyTo(current, 0);
+        lowPass.Coefficients.AsSpan(0, checked((int)lowPass.Bounds.Area)).CopyTo(current);
         var currentBounds = lowPass.Bounds;
 
         var line = Math.Max(bounds.Width, bounds.Height) + 8;
@@ -89,12 +89,12 @@ internal static class InverseWavelet
     public static float[] ReconstructIrreversible(TileComponent tile, int resolutions, FreeList<float>? free = null)
     {
         var lowPass = tile.Resolutions[0].Bands[0];
-        if (resolutions == 1) return (float[])lowPass.Values.Clone();
+        if (resolutions == 1) return Copy(lowPass.Values, lowPass.Bounds, free);
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
         var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
-        lowPass.Values.CopyTo(current, 0);
+        lowPass.Values.AsSpan(0, checked((int)lowPass.Bounds.Area)).CopyTo(current);
         var currentBounds = lowPass.Bounds;
 
         var extended = new float[Math.Max(bounds.Width, bounds.Height) + 2 * IrreversibleMargin];
@@ -124,10 +124,26 @@ internal static class InverseWavelet
     /// (the next component of the same size takes it again) and is handed back at the end.
     /// </summary>
     private static (T[] Result, T[] Other) Buffers<T>(TileComponent tile, int resolutions, FreeList<T>? free)
+        where T : unmanaged
     {
         var spare = Math.Max(tile.Resolutions[resolutions - 2].Bounds.Area, tile.Resolutions[0].Bands[0].Bounds.Area);
-        return (Allocate<T>(tile.Resolutions[resolutions - 1].Bounds.Area),
+        var result = tile.Resolutions[resolutions - 1].Bounds.Area;
+        // The result comes from the free list too: within one decode nothing of its length has been handed back yet,
+        // but a scratch's lists hold the planes of its last decodes, and a decode of a size seen before takes them.
+        return (free?.Rent(checked((int)result), zeroed: Level < 5) ?? Allocate<T>(result),
                 free?.Rent(checked((int)spare), zeroed: Level < 5) ?? Allocate<T>(spare));
+    }
+
+    /// <summary>
+    /// The LL band as the whole answer (no decomposition to undo): a copy, so the band can go back to the free list. A
+    /// band's array may be longer than the band (a scratch's, of a size a little larger), so only its area is copied.
+    /// </summary>
+    private static T[] Copy<T>(T[] band, Rect bounds, FreeList<T>? free) where T : unmanaged
+    {
+        var area = checked((int)bounds.Area);
+        var copy = free?.Rent(area, zeroed: false) ?? GC.AllocateUninitializedArray<T>(area);
+        band.AsSpan(0, area).CopyTo(copy);
+        return copy;
     }
 
     /// <summary>
@@ -211,6 +227,11 @@ internal static class InverseWavelet
             }
         }
 
+        if (hl is null || lh is null || hh is null)
+        {
+            throw new InvalidOperationException("JPEG 2000: a resolution level above the lowest is missing one of its HL, LH and HH bands.");
+        }
+
         var vector = Level >= 2;
         var fused = Level >= 3 && height > 1;
         var lowRowBounds = lowPassBounds;
@@ -223,12 +244,12 @@ internal static class InverseWavelet
             if ((absoluteRow & 1) == 0)
             {
                 low = lowPass; lowBounds = lowRowBounds;
-                high = hl!.Values; highBounds = hl.Bounds;
+                high = hl.Values; highBounds = hl.Bounds;
             }
             else
             {
-                low = lh!.Values; lowBounds = lh.Bounds;
-                high = hh!.Values; highBounds = hh.Bounds;
+                low = lh.Values; lowBounds = lh.Bounds;
+                high = hh.Values; highBounds = hh.Bounds;
             }
 
             if (vector)

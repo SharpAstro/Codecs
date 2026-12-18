@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace SharpAstro.Jpeg2000;
 
-/// <summary>An image <see cref="Jpeg2000Decoder.DecodeRgba8"/> decoded straight to 8-bit RGBA.</summary>
+/// <summary>An image <see cref="Jpeg2000Decoder.DecodeRgba8(ReadOnlySpan{byte}, int)"/> decoded straight to 8-bit RGBA.</summary>
 /// <param name="Width">Pixels across, at the reduction asked for.</param>
 /// <param name="Height">Pixels down.</param>
 /// <param name="Rgba">Row-major pixels, four bytes each: red, green, blue, and alpha, which is 255.</param>
@@ -28,20 +28,34 @@ public static partial class Jpeg2000Decoder
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="reduce"/> is negative.</exception>
     /// <exception cref="InvalidDataException">The data is malformed, truncated or over the resource limits.</exception>
     /// <exception cref="NotSupportedException">It is well-formed but uses a feature this decoder does not implement.</exception>
-    public static Jpeg2000Rgba8? DecodeRgba8(ReadOnlySpan<byte> data, int reduce)
+    public static Jpeg2000Rgba8? DecodeRgba8(ReadOnlySpan<byte> data, int reduce) => DecodeRgba8(data, reduce, scratch: null);
+
+    /// <summary>
+    /// As <see cref="DecodeRgba8(ReadOnlySpan{byte}, int)"/>, taking its large arrays from <paramref name="scratch"/>
+    /// and leaving them there for the next decode (see <see cref="Jpeg2000Scratch"/>): a decode of a size the scratch
+    /// has decoded before allocates about the RGBA it returns and nothing else large. The pixels are the same, byte for
+    /// byte; null is the same as the overload without it.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reduce"/> is negative.</exception>
+    /// <exception cref="InvalidDataException">The data is malformed, truncated or over the resource limits.</exception>
+    /// <exception cref="NotSupportedException">It is well-formed but uses a feature this decoder does not implement.</exception>
+    /// <exception cref="InvalidOperationException">Another decode is using <paramref name="scratch"/>.</exception>
+    public static Jpeg2000Rgba8? DecodeRgba8(ReadOnlySpan<byte> data, int reduce, Jpeg2000Scratch? scratch)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(reduce);
-        if (PlanesForRgba8(data, reduce) is not { } planes) return null;
+        using var lease = new ScratchLease(scratch);
+        if (PlanesForRgba8(data, reduce, lease.Arrays) is not { } planes) return null;
 
         // Every byte is written below, so the array need not be zeroed first.
         var rgba = GC.AllocateUninitializedArray<byte>(checked(planes.Bounds.Width * planes.Bounds.Height * 4));
         WriteRgba8(planes, rgba);
+        if (lease.Arrays is { } kept) GiveBack(planes, kept);
         return new Jpeg2000Rgba8(planes.Bounds.Width, planes.Bounds.Height, rgba);
     }
 
     /// <summary>
     /// The full-size image into <paramref name="destination"/>: true when written, false when the destination is short
-    /// of its pixels, null when the image is not one <see cref="DecodeRgba8"/> takes (the caller converts samples).
+    /// of its pixels, null when the image is not one <see cref="DecodeRgba8(ReadOnlySpan{byte}, int)"/> takes (the caller converts samples).
     /// </summary>
     internal static bool? TryDecodeRgba8Into(ReadOnlySpan<byte> data, Span<byte> destination)
     {
@@ -53,7 +67,7 @@ public static partial class Jpeg2000Decoder
     }
 
     /// <summary>The wavelet's planes, with the 9/7 colour transform left for the pixel pass, or null when the image is not 8-bit gray or RGB.</summary>
-    private static Planes? PlanesForRgba8(ReadOnlySpan<byte> data, int reduce)
+    private static Planes? PlanesForRgba8(ReadOnlySpan<byte> data, int reduce, DecodeArrays? kept = null)
     {
         var codestream = data;
         if (Jp2Reader.LooksLikeJp2(data))
@@ -76,7 +90,7 @@ public static partial class Jpeg2000Decoder
             if (coding.Transform != transform) return null;
         }
 
-        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true);
+        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, kept);
     }
 
     /// <summary>
@@ -92,12 +106,12 @@ public static partial class Jpeg2000Decoder
         var maximum = (1 << planes.BitDepth) - 1;
         foreach (var plane in planes.Integers)
         {
-            if (plane is not null && plane.Length != pixels) throw new InvalidDataException("JPEG 2000: a component's samples do not cover the image.");
+            if (plane is not null && plane.Length < pixels) throw new InvalidDataException("JPEG 2000: a component's samples do not cover the image.");
         }
 
         foreach (var plane in planes.Reals)
         {
-            if (plane is not null && plane.Length != pixels) throw new InvalidDataException("JPEG 2000: a component's samples do not cover the image.");
+            if (plane is not null && plane.Length < pixels) throw new InvalidDataException("JPEG 2000: a component's samples do not cover the image.");
         }
 
         var output = destination[..(pixels * 4)];
@@ -155,7 +169,7 @@ public static partial class Jpeg2000Decoder
                 Vector.Max(Vector.Min(Vector.Round(samples, MidpointRounding.ToEven) + shiftVector, upper), Vector<float>.Zero));
         }
 
-        for (; i < y0.Length; i++)
+        for (; i < output.Length / 4; i++)
         {
             float red = y0[i], green = y1[i], blue = y2[i];
             if (ict)
@@ -200,7 +214,7 @@ public static partial class Jpeg2000Decoder
                 Vector.AsVectorUInt32(Vector.Max(Vector.Min(samples + shiftVector, upper), Vector<int>.Zero));
         }
 
-        for (; i < r.Length; i++)
+        for (; i < output.Length / 4; i++)
         {
             var o = i * 4;
             output[o] = Level(r[i], shift, maximum);
@@ -231,7 +245,7 @@ public static partial class Jpeg2000Decoder
             }
         }
 
-        for (; i < plane.Length; i++) WriteGray(output, i, Level(plane[i], shift, maximum));
+        for (; i < output.Length / 4; i++) WriteGray(output, i, Level(plane[i], shift, maximum));
     }
 
     private static void GrayFromIntegers(int[] plane, int shift, int maximum, Span<byte> output)
@@ -254,7 +268,7 @@ public static partial class Jpeg2000Decoder
             }
         }
 
-        for (; i < plane.Length; i++) WriteGray(output, i, Level(plane[i], shift, maximum));
+        for (; i < output.Length / 4; i++) WriteGray(output, i, Level(plane[i], shift, maximum));
     }
 
     private static Vector<uint> Gray(Vector<uint> level, Vector<uint> alpha) =>

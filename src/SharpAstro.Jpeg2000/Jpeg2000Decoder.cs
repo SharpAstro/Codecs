@@ -161,13 +161,25 @@ public static partial class Jpeg2000Decoder
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="reduce"/> is negative.</exception>
     /// <exception cref="InvalidDataException">The data is malformed, truncated or over the resource limits.</exception>
     /// <exception cref="NotSupportedException">It is well-formed but uses a feature this decoder does not implement.</exception>
-    public static Jpeg2000Image Decode(ReadOnlySpan<byte> data, int reduce)
+    public static Jpeg2000Image Decode(ReadOnlySpan<byte> data, int reduce) => Decode(data, reduce, scratch: null);
+
+    /// <summary>
+    /// As <see cref="Decode(ReadOnlySpan{byte}, int)"/>, taking its large arrays from <paramref name="scratch"/> and
+    /// leaving them there for the next decode (see <see cref="Jpeg2000Scratch"/>). The samples are the same, byte for
+    /// byte; null is the same as the overload without it.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reduce"/> is negative.</exception>
+    /// <exception cref="InvalidDataException">The data is malformed, truncated or over the resource limits.</exception>
+    /// <exception cref="NotSupportedException">It is well-formed but uses a feature this decoder does not implement.</exception>
+    /// <exception cref="InvalidOperationException">Another decode is using <paramref name="scratch"/>.</exception>
+    public static Jpeg2000Image Decode(ReadOnlySpan<byte> data, int reduce, Jpeg2000Scratch? scratch)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(reduce);
-        if (!Jp2Reader.LooksLikeJp2(data)) return DecodeCodestream(data, reduce);
+        using var lease = new ScratchLease(scratch);
+        if (!Jp2Reader.LooksLikeJp2(data)) return DecodeCodestream(data, reduce, kept: lease.Arrays);
 
         var layout = Jp2Reader.Read(data);
-        return DecodeCodestream(data.Slice(layout.CodestreamStart, layout.CodestreamLength), reduce) with
+        return DecodeCodestream(data.Slice(layout.CodestreamStart, layout.CodestreamLength), reduce, kept: lease.Arrays) with
         {
             Colour = layout.Colour,
         };
@@ -247,14 +259,16 @@ public static partial class Jpeg2000Decoder
         return isJp2 ? image with { Colour = colour } : image;
     }
 
-    private static Jpeg2000Image DecodeCodestream(ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats? stats = null)
+    private static Jpeg2000Image DecodeCodestream(
+        ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats? stats = null, DecodeArrays? kept = null)
     {
         var tHeader = stats is null ? 0 : Stopwatch.GetTimestamp();
         var header = CodestreamReader.Read(data);
-        var planes = DecodePlanes(data, header, reduce, stats, tHeader, deferIct: false);
+        var planes = DecodePlanes(data, header, reduce, stats, tHeader, deferIct: false, kept);
 
         var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
         var result = LevelShift(planes.Integers, planes.Reals, planes.Bounds, planes.BitDepth);
+        if (kept is not null) GiveBack(planes, kept);
         if (stats is not null)
         {
             stats.ConvertMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tConvert);
@@ -276,9 +290,10 @@ public static partial class Jpeg2000Decoder
     /// Header to wavelet: tier-2 over the tile-part, then each component's tier-1 and inverse wavelet, then the
     /// component transform (unless <paramref name="deferIct"/> and it is the 9/7 one, which the caller applies).
     /// </summary>
+    /// <param name="kept">A <see cref="Jpeg2000Scratch"/>'s free lists, which outlive the decode; null for this decode's own.</param>
     private static Planes DecodePlanes(
         ReadOnlySpan<byte> data, CodestreamHeader header, int reduce, Jpeg2000DecodeStats? stats, long tHeader,
-        bool deferIct)
+        bool deferIct, DecodeArrays? kept = null)
     {
         var siz = header.Siz;
 
@@ -292,8 +307,9 @@ public static partial class Jpeg2000Decoder
             Jpeg2000Limits.BudgetFor(siz.Width, siz.Height, siz.Components.Length));
 
         // Cut 6: a component's band arrays and the wavelet's spare buffer are handed to the next component (see
-        // DecodeArrays), so they are allocated once per decode, not once per component.
-        var arrays = InverseWavelet.Level >= 6 ? new DecodeArrays() : null;
+        // DecodeArrays), so they are allocated once per decode, not once per component. With a scratch the lists are
+        // its own and come in holding the last decodes' arrays, the planes included.
+        var arrays = InverseWavelet.Level >= 6 ? kept ?? new DecodeArrays() : null;
 
         var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
         if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
@@ -376,18 +392,19 @@ public static partial class Jpeg2000Decoder
         // share one wavelet, which picks RCT for the 5/3 and ICT for the 9/7.
         var tTransform = stats is null ? 0 : Stopwatch.GetTimestamp();
         var ictPending = false;
+        var first = components[0];
+        var imageBounds = first.Resolutions[first.DecodedResolutions - 1].Bounds;
         if (header.MultipleComponentTransform)
         {
-            if (!components[0].Irreversible) ComponentTransform.InverseRct(integers[0], integers[1], integers[2]);
+            // The image's samples only: a scratch's plane may be a little longer than the image.
+            var pixels = checked((int)imageBounds.Area);
+            if (!first.Irreversible) ComponentTransform.InverseRct(integers[0], integers[1], integers[2], pixels);
             else if (deferIct) ictPending = true;
-            else ComponentTransform.InverseIct(reals[0], reals[1], reals[2]);
+            else ComponentTransform.InverseIct(reals[0], reals[1], reals[2], pixels);
         }
 
         if (stats is not null) stats.ComponentTransformMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTransform);
-        var first = components[0];
-        return new Planes(
-            integers, reals, first.Resolutions[first.DecodedResolutions - 1].Bounds, siz.Components[0].BitDepth,
-            ictPending);
+        return new Planes(integers, reals, imageBounds, siz.Components[0].BitDepth, ictPending);
     }
 
     /// <summary>The decoded subbands' arrays, zeroed (tier-1 writes only non-zero coefficients), from the decode's free list.</summary>
@@ -401,6 +418,23 @@ public static partial class Jpeg2000Decoder
                 if (band.Irreversible) band.Values = arrays.Reals.Rent(area, zeroed: true);
                 else band.Coefficients = arrays.Integers.Rent(area, zeroed: true);
             }
+        }
+    }
+
+    /// <summary>
+    /// After the planes have been written out (as RGBA or as samples): they go back to a scratch's lists for its next
+    /// decode. Without a scratch they are simply dropped.
+    /// </summary>
+    private static void GiveBack(Planes planes, DecodeArrays kept)
+    {
+        foreach (var plane in planes.Integers)
+        {
+            if (plane is not null) kept.Integers.Return(plane);
+        }
+
+        foreach (var plane in planes.Reals)
+        {
+            if (plane is not null) kept.Reals.Return(plane);
         }
     }
 
@@ -443,6 +477,9 @@ public static partial class Jpeg2000Decoder
         var shift = 1 << (bitDepth - 1);
         var maximum = (1 << bitDepth) - 1;
         var count = integers.Length;
+        // A plane may be longer than the image (a scratch's array of a size a little larger, Jpeg2000Scratch): only
+        // its first width x height samples are the image's.
+        var pixels = checked((int)((long)bounds.Width * bounds.Height));
 
         // Every slot is written below (each component writes its own slot of every pixel), so the
         // array need not be zeroed first when the cut is on.
@@ -452,16 +489,19 @@ public static partial class Jpeg2000Decoder
         {
             if (integers[c] is { } plane)
             {
-                for (int i = 0, o = c; i < plane.Length; i++, o += count)
+                for (int i = 0, o = c; i < pixels; i++, o += count)
                 {
                     output[o] = (ushort)Math.Clamp(plane[i] + shift, 0, maximum);
                 }
             }
+            else if (reals[c] is { } real)
+            {
+                if (InverseWavelet.Level >= 4) ConvertReal(real, output, c, count, shift, maximum, pixels);
+                else ConvertRealScalar(real, output, c, count, shift, maximum, pixels);
+            }
             else
             {
-                var real = reals[c]!;
-                if (InverseWavelet.Level >= 4) ConvertReal(real, output, c, count, shift, maximum);
-                else ConvertRealScalar(real, output, c, count, shift, maximum);
+                throw new InvalidOperationException($"JPEG 2000: component {c} has neither integer nor real samples.");
             }
         }
 
@@ -469,9 +509,12 @@ public static partial class Jpeg2000Decoder
     }
 
     /// <summary>The reference rounding, shift and clamp of one 9/7 component into its slots of the interleaved output.</summary>
-    internal static void ConvertRealScalar(float[] real, ushort[] output, int component, int components, int shift, int maximum)
+    /// <param name="samples">How many of <paramref name="real"/>'s values are the image's; all of them when negative.</param>
+    internal static void ConvertRealScalar(
+        float[] real, ushort[] output, int component, int components, int shift, int maximum, int samples = -1)
     {
-        for (int i = 0, o = component; i < real.Length; i++, o += components)
+        var n = samples < 0 ? real.Length : samples;
+        for (int i = 0, o = component; i < n; i++, o += components)
         {
             // Clamped as a float, so a value no int can hold still lands on a rail.
             output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
@@ -484,12 +527,15 @@ public static partial class Jpeg2000Decoder
     /// and the narrowed results are then dealt out to the component's slots, since there is no portable
     /// interleaved store. The operations on each sample are the scalar form's, so the output is the same.
     /// </summary>
-    internal static void ConvertReal(float[] real, ushort[] output, int component, int components, int shift, int maximum)
+    /// <param name="samples">How many of <paramref name="real"/>'s values are the image's; all of them when negative.</param>
+    internal static void ConvertReal(
+        float[] real, ushort[] output, int component, int components, int shift, int maximum, int samples = -1)
     {
+        var n = samples < 0 ? real.Length : samples;
         const int block = 256;
         if (!Vector.IsHardwareAccelerated)
         {
-            ConvertRealScalar(real, output, component, components, shift, maximum);
+            ConvertRealScalar(real, output, component, components, shift, maximum, n);
             return;
         }
 
@@ -501,7 +547,7 @@ public static partial class Jpeg2000Decoder
 
         var i = 0;
         var o = component;
-        for (; i <= real.Length - block; i += block)
+        for (; i <= n - block; i += block)
         {
             for (var k = 0; k < block; k += 2 * width)
             {
@@ -513,7 +559,7 @@ public static partial class Jpeg2000Decoder
             for (var k = 0; k < block; k++, o += components) output[o] = narrowed[k];
         }
 
-        for (; i < real.Length; i++, o += components)
+        for (; i < n; i++, o += components)
             output[o] = (ushort)Math.Clamp(MathF.Round(real[i]) + shift, 0f, maximum);
 
         Vector<float> Clamp(Vector<float> samples) =>
