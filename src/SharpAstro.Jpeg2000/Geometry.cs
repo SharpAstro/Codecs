@@ -132,15 +132,17 @@ internal sealed class Subband
     /// <summary>
     /// Decoded coefficients, row-major over <see cref="Bounds"/>, for a
     /// reversible band; empty for an irreversible one. Signed: tier-1 produces a
-    /// magnitude and a sign, and the reversible path needs no scaling on top.
+    /// magnitude and a sign, and the reversible path needs no scaling on top. Set by the decoder when the
+    /// component was built with its band arrays deferred.
     /// </summary>
-    public required int[] Coefficients { get; init; }
+    public required int[] Coefficients { get; set; }
 
     /// <summary>
     /// Dequantized coefficients, row-major over <see cref="Bounds"/>, for an
-    /// irreversible band; empty for a reversible one.
+    /// irreversible band; empty for a reversible one. Set by the decoder when the component was built with its
+    /// band arrays deferred.
     /// </summary>
-    public required float[] Values { get; init; }
+    public required float[] Values { get; set; }
 
     /// <summary>
     /// The precinct's inclusion tag tree: for each code-block, the quality layer
@@ -227,8 +229,13 @@ internal sealed class TileComponent
     /// How many resolution levels from 0 will be reconstructed; only their subbands get coefficient
     /// storage, and only theirs are charged to the budget as samples.
     /// </param>
+    /// <param name="deferBandArrays">
+    /// Leave the decoded subbands' arrays empty: the decoder fills them from its <see cref="DecodeArrays"/> just
+    /// before this component's tier-1 and hands them back after its wavelet, so the next component reuses them.
+    /// </param>
     public static TileComponent Build(
-        CodestreamHeader header, int componentIndex, Jpeg2000SampleBudget budget, int decodedResolutions)
+        CodestreamHeader header, int componentIndex, Jpeg2000SampleBudget budget, int decodedResolutions,
+        bool deferBandArrays = false)
     {
         var siz = header.Siz;
         var cod = header.ComponentCoding[componentIndex];
@@ -295,7 +302,8 @@ internal sealed class TileComponent
                 var decoded = r < decodedResolutions;
                 if (decoded) budget.Charge(bandBounds.Width, bandBounds.Height);
                 var band = BuildBand(
-                    kind, bandBounds, exponent, quantization.GuardBits, cod, r, irreversible, stepSize, decoded);
+                    kind, bandBounds, exponent, quantization.GuardBits, cod, r, irreversible, stepSize,
+                    decoded && !deferBandArrays);
                 budget.ChargeCodeBlocks(band.Blocks.Length);
 
                 bands[b] = band;

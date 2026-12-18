@@ -42,6 +42,13 @@ internal static class ComponentTransform
         }
     }
 
+    // T.800 Equation G-6's factors, shared with the RGBA8 path (Jpeg2000Decoder.Rgba8.cs), which applies the same
+    // operations in the same order in its own pass, so the two give the same floats.
+    internal const float CrToRed = 1.402f;
+    internal const float CbToGreen = 0.34413f;
+    internal const float CrToGreen = 0.71414f;
+    internal const float CbToBlue = 1.772f;
+
     /// <summary>
     /// G.3.2: the irreversible component transform, inverted. This is the YCbCr to RGB of JPEG
     /// with T.800's own rounded coefficients, applied to the 9/7 path's unrounded samples; the
@@ -58,9 +65,9 @@ internal static class ComponentTransform
             var cb = y1[i];
             var cr = y2[i];
 
-            y0[i] = y + 1.402f * cr;
-            y1[i] = y - 0.34413f * cb - 0.71414f * cr;
-            y2[i] = y + 1.772f * cb;
+            y0[i] = y + CrToRed * cr;
+            y1[i] = y - CbToGreen * cb - CrToGreen * cr;
+            y2[i] = y + CbToBlue * cb;
         }
     }
 }

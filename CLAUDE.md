@@ -777,6 +777,13 @@ allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things t
   output, which the vector rounding did not touch. Pooling the planes was dropped (`ArrayPool` rounds 33.7 MB up to 64 MiB). Parallel
   code-block decode would buy at most ~4.5 ms of 34 at reduce 1; parallelising the three components' wavelets (~14 ms) is the lever left.
   Tables and the per-cut A/B are in `roadmap/jpx.md` ("What the cuts did").
+- **Allocation is a cost a micro benchmark does not show (4.1).** `DecodeRgba8` writes RGBA from the planes in one pass (ICT fused,
+  no interleaved `ushort[]`), and a decode hands each component's band arrays and the wavelet's spare to the next (`DecodeArrays`,
+  cut 6: exact sizes, a free list of the one decode, never `ArrayPool`, which is what the dropped pooling above tripped on). The
+  conversion alone timed ~3 ms of saving; decoding the IA scan's six images 30 rounds over a 300 MB live heap, allocation fell 43%
+  (1,134 to 645 MB a round), gen-2 collections 88 to 49, CPU a round about 500 to 290 ms. **Measure a decode change by bytes
+  allocated and collections over many decodes with a live heap**, not by one decode's time; counts do not move with machine load.
+  What a 3-component 9/7 decode still allocates is ~21 bytes a pixel: three result planes, one component's bands, the spare, the RGBA.
 
 ### Registered with the facade in 3.16
 

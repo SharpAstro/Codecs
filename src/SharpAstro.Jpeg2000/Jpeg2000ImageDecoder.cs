@@ -86,6 +86,19 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
     /// <inheritdoc />
     public static bool TryDecodeIntoRgba8(ReadOnlySpan<byte> data, Span<byte> rgbaDestination)
     {
+        if (!CanDecode(data)) return false;
+
+        // An 8-bit gray or RGB image (most of what PDFs and scans carry) is written straight into the destination from
+        // the wavelet's planes: no interleaved samples and no RasterImage between (Jpeg2000Decoder.DecodeRgba8).
+        try
+        {
+            if (Jpeg2000Decoder.TryDecodeRgba8Into(data, rgbaDestination) is { } written) return written;
+        }
+        catch (Exception e) when (IsUndecodable(e))
+        {
+            return false;
+        }
+
         if (!TryDecode(data, out var image)) return false;
         if (rgbaDestination.Length < (long)image.Width * image.Height * 4) return false;
 
