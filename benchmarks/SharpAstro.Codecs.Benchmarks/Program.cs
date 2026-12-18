@@ -42,6 +42,13 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg2000-alloc-report
+        if (args.Length > 0 && args[0] == "--jpeg2000-alloc-report")
+        {
+            Environment.Exit(Jpeg2000AllocReport.Run(args));
+            return;
+        }
+
         // --profile-jpeg2000 <reduce> [seconds]: single-thread decode loop of the IA scan, for a CPU sampler (dotnet-trace).
         if (args.Length > 1 && args[0] == "--profile-jpeg2000")
         {
