@@ -27,6 +27,11 @@ Jpeg2000Image half = Jpeg2000Decoder.Decode(jp2, reduce: 1);   // each side halv
 if (Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1) is { } rgba)
     Upload(rgba.Rgba, rgba.Width, rgba.Height);
 
+// For a soft mask (/SMask in /JPXDecode): one 8-bit component straight to bytes, null for anything else.
+// No interleaved ushort[] and no second pass; pass a Jpeg2000Scratch as a third argument to reuse planes.
+if (Jpeg2000Decoder.DecodeGray8(jp2, reduce: 1) is { } mask)
+    Apply(mask.Gray, mask.Width, mask.Height);
+
 // Many decodes on one thread: one scratch keeps the planes and band arrays, so a repeat of a size allocates
 // about its RGBA alone. One per thread; RetainedBytes says what it holds, Release() drops it.
 var scratch = new Jpeg2000Scratch(maxRetainedBytes: 256L << 20);
