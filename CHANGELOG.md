@@ -25,7 +25,8 @@ Additive in API; the ellipses' pixels move (they were half a pixel off their own
   through them, and DIR.Lib's `Renderer` can draw its defaults through them instead of keeping a second copy of the
   same code. The line walk is DIR.Lib's line code unchanged; `RgbaImageDrawingTests` still holds it to the reference
   transcription byte for byte.
-- **The ellipses follow one rule:** a pixel is in the ellipse inscribed in `[x0, x1) x [y0, y1)` when its centre is,
+- **The ellipses follow one rule:** a pixel is in the ellipse inscribed in `[x0, x1) x [y0, y1)` when its centre is
+  inside it (a centre on the edge is outside, so a fill and a 1 px outline stay inside the box),
   and an outline of stroke `w` (truncated to a whole number, at least 1) is the ellipse grown by `w/2` less the one
   shrunk by `w/2`. It is worked in doubled integer coordinates, so it is exact and every ellipse is its own mirror
   image about its box's centre. What the code from DIR.Lib did instead:

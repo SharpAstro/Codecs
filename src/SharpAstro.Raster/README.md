@@ -44,7 +44,8 @@ They are what DIR.Lib's `RgbaImageRenderer` draws with (DIR.Lib#432 makes the re
 TianWen.Lib draws with. Every write goes through `FillRect`, so the clip and the content transform apply. Lines and
 ellipses are **not anti-aliased**, as the renderer's were not; only `PolygonRasterizer` anti-aliases.
 
-An ellipse follows one rule (since 4.4): a pixel is drawn when its centre is in the ellipse inscribed in the box. An
+An ellipse follows one rule (since 4.4): a pixel is drawn when its centre is inside the ellipse inscribed in the box
+(a centre on the edge is outside). An
 outline of stroke `w` is the ellipse grown by `w/2` less the ellipse shrunk by `w/2`, so the stroke is centred on the
 edge and a stroke of 1 stays inside the box. Every ellipse is its own mirror image about the box's centre, and no
 pixel is written twice, so a translucent colour blends evenly.
