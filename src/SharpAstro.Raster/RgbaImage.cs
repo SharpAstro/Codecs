@@ -3,7 +3,7 @@ namespace SharpAstro.Raster;
 /// <summary>
 /// Simple RGBA pixel buffer (row-major, 4 bytes per pixel).
 /// </summary>
-public sealed class RgbaImage
+public sealed partial class RgbaImage
 {
     public byte[] Pixels { get; private set; }
     public int Width { get; private set; }
