@@ -26,7 +26,7 @@ public sealed class SvgGradientTests
         // Gradient space is the unit square; the transform lays it over the box.
         At(paint.Transform, 0, 0).ShouldBe(new Vector2(10, 20));
         At(paint.Transform, 1, 1).ShouldBe(new Vector2(90, 60));
-        paint.Stops.ToArray().ShouldBe([new GradientStop(0, new Rgba32(255, 0, 0)), new GradientStop(1, new Rgba32(0, 0, 255))]);
+        paint.Stops.ToArray().ShouldBe([new GradientStop(0, new RGBAColor32(255, 0, 0)), new GradientStop(1, new RGBAColor32(0, 0, 255))]);
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class SvgGradientTests
             "</linearGradient>").ShouldBeOfType<LinearGradientPaint>();
         paint.Stops.Select(stop => stop.Color).ShouldBe(
         [
-            new Rgba32(0, 0, 0), new Rgba32(255, 0, 0, 128), new Rgba32(0, 255, 0, 64), new Rgba32(0, 0, 255), new Rgba32(0, 0, 0),
+            new RGBAColor32(0, 0, 0), new RGBAColor32(255, 0, 0, 128), new RGBAColor32(0, 255, 0, 64), new RGBAColor32(0, 0, 255), new RGBAColor32(0, 0, 0),
         ]);
     }
 
@@ -166,8 +166,8 @@ public sealed class SvgGradientTests
     [InlineData("<radialGradient id=\"g\" r=\"0\">" + TwoStops + "</radialGradient>", "0,0,255")]
     public void AGradientThatIsOneColour_IsASolidPaint(string defs, string expected)
     {
-        Rgba32 colour = Paint(defs).ShouldBeOfType<SolidPaint>().Color;
-        $"{colour.R},{colour.G},{colour.B}".ShouldBe(expected);
+        RGBAColor32 colour = Paint(defs).ShouldBeOfType<SolidPaint>().Color;
+        $"{colour.Red},{colour.Green},{colour.Blue}".ShouldBe(expected);
     }
 
     [Fact]
@@ -192,8 +192,8 @@ public sealed class SvgGradientTests
             document.Scene.Nodes.ShouldBeEmpty();
             return;
         }
-        Rgba32 colour = StrokeColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
-        $"{colour.R},{colour.G},{colour.B}".ShouldBe(expected);
+        RGBAColor32 colour = StrokeColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>());
+        $"{colour.Red},{colour.Green},{colour.Blue}".ShouldBe(expected);
     }
 
     [Fact]

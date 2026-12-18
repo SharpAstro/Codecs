@@ -111,7 +111,7 @@ public sealed record FilterOffset(VectorFilterInput Input, float Dx, float Dy) :
 
 /// <summary>One colour over the whole of the step's <see cref="VectorFilterPrimitive.Region"/>.</summary>
 /// <param name="Color">The colour, sRGB and not premultiplied, its opacity in the alpha.</param>
-public sealed record FilterFlood(Rgba32 Color) : VectorFilterPrimitive;
+public sealed record FilterFlood(RGBAColor32 Color) : VectorFilterPrimitive;
 
 /// <summary>How a <see cref="FilterComposite"/> puts its two pictures together (Porter and Duff's operators, on premultiplied colour).</summary>
 public enum FilterCompositeOperator : byte

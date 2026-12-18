@@ -37,7 +37,7 @@ public sealed class SvgTextTests
         span.Text.ShouldBe("Hello");
         span.Font.ShouldBe(new VectorFont([], 16));                    // the initial font: no family named, 16 px, regular
         (span.Font.Weight, span.Font.Slant, span.Font.Stretch).ShouldBe((400, FontSlant.Normal, 100f));
-        span.Fill.ShouldNotBeNull().Paint.ShouldBe(new SolidPaint(new Rgba32(0, 0, 0)));
+        span.Fill.ShouldNotBeNull().Paint.ShouldBe(new SolidPaint(new RGBAColor32(0, 0, 0)));
         span.Stroke.ShouldBeNull();
         (span.Anchor, span.Baseline, span.Hidden).ShouldBe((TextAnchor.Start, TextBaseline.Alphabetic, false));
         span.Lines.ShouldBeEmpty();
@@ -71,7 +71,7 @@ public sealed class SvgTextTests
         text.Spans.Select(span => span.Font.Size).ShouldBe([20f, 20f, 10f, 20f, 20f]);
         text.Spans.Select(span => span.Font.Weight).ShouldBe([400, 700, 700, 700, 400]);
         text.Spans.Select(span => span.Font.Slant).ShouldBe([FontSlant.Normal, FontSlant.Normal, FontSlant.Italic, FontSlant.Normal, FontSlant.Normal]);
-        text.Spans.Select(span => ((SolidPaint)span.Fill!.Paint).Color.R).ShouldBe([(byte)0x10, (byte)255, (byte)255, (byte)255, (byte)0x10]);
+        text.Spans.Select(span => ((SolidPaint)span.Fill!.Paint).Color.Red).ShouldBe([(byte)0x10, (byte)255, (byte)255, (byte)255, (byte)0x10]);
         // The family is the text's everywhere: nothing inside it names another.
         text.Spans.ShouldAllBe(span => span.Font.Families.SequenceEqual(text.Spans[0].Font.Families));
 
@@ -309,13 +309,13 @@ public sealed class SvgTextTests
         VectorTextLine line = text.Spans[1].Lines.ShouldHaveSingleItem();
         ReferenceEquals(line, text.Spans[0].Lines[0]).ShouldBeTrue();
         // The red word is underlined in the text's colour and stroke.
-        ((SolidPaint)line.Fill!.Paint).Color.ShouldBe(new Rgba32(0x10, 0x20, 0x30));
-        ((SolidPaint)line.Stroke!.Paint).Color.ShouldBe(new Rgba32(0, 0, 255));
-        ((SolidPaint)text.Spans[1].Fill!.Paint).Color.ShouldBe(new Rgba32(255, 0, 0));
+        ((SolidPaint)line.Fill!.Paint).Color.ShouldBe(new RGBAColor32(0x10, 0x20, 0x30));
+        ((SolidPaint)line.Stroke!.Paint).Color.ShouldBe(new RGBAColor32(0, 0, 255));
+        ((SolidPaint)text.Spans[1].Fill!.Paint).Color.ShouldBe(new RGBAColor32(255, 0, 0));
         text.Spans[1].Stroke.ShouldBeNull();
         // Asked for on a group around the text, they are still lines of everything in it.
         Text("<g text-decoration=\"line-through\" fill=\"lime\"><text fill=\"red\">a</text></g>").Spans[0].Lines.ShouldHaveSingleItem()
-            .Fill!.Paint.ShouldBe(new SolidPaint(new Rgba32(0, 255, 0)));
+            .Fill!.Paint.ShouldBe(new SolidPaint(new RGBAColor32(0, 255, 0)));
     }
 
     [Fact]
@@ -365,7 +365,7 @@ public sealed class SvgTextTests
 
         // One stop is one colour, which needs no box.
         text.Spans[1].FillInBox.ShouldBeFalse();
-        text.Spans[1].Fill!.Paint.ShouldBe(new SolidPaint(new Rgba32(0, 255, 0)));
+        text.Spans[1].Fill!.Paint.ShouldBe(new SolidPaint(new RGBAColor32(0, 255, 0)));
         text.Spans[1].StrokeInBox.ShouldBeTrue();
     }
 
@@ -377,7 +377,7 @@ public sealed class SvgTextTests
             "<pattern id=\"user\" patternUnits=\"userSpaceOnUse\" width=\"4\" height=\"4\"><rect width=\"2\" height=\"2\"/></pattern></defs>";
         SvgDocument document = Doc(patterns + "<text fill=\"url(#box) #00f\" stroke=\"url(#user)\">a</text>");
         VectorTextSpan span = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorText>().Spans[0];
-        span.Fill!.Paint.ShouldBe(new SolidPaint(new Rgba32(0, 0, 255)));
+        span.Fill!.Paint.ShouldBe(new SolidPaint(new RGBAColor32(0, 0, 255)));
         span.Stroke!.Paint.ShouldBeOfType<PatternPaint>();
         document.Issues.ShouldBe([new SvgIssue(SvgIssueKind.Unsupported, "a pattern in bounding-box units on text", 1)]);
     }
@@ -503,8 +503,8 @@ public sealed class SvgTextTests
         VectorText first = document.Scene.Nodes[0].ShouldBeOfType<VectorText>(), second = document.Scene.Nodes[1].ShouldBeOfType<VectorText>();
         first.Transform.ShouldBe(Matrix3x2.CreateTranslation(10, 0));
         second.Transform.ShouldBe(Matrix3x2.CreateTranslation(0, 30));
-        ((SolidPaint)first.Spans[0].Fill!.Paint).Color.ShouldBe(new Rgba32(255, 0, 0));     // inherited from the use
-        ((SolidPaint)second.Spans[0].Fill!.Paint).Color.ShouldBe(new Rgba32(0, 0, 0));
+        ((SolidPaint)first.Spans[0].Fill!.Paint).Color.ShouldBe(new RGBAColor32(255, 0, 0));     // inherited from the use
+        ((SolidPaint)second.Spans[0].Fill!.Paint).Color.ShouldBe(new RGBAColor32(0, 0, 0));
 
         VectorGroup masked = document.Scene.Nodes[2].ShouldBeOfType<VectorGroup>();
         // Where text reaches is not known here, so the mask's area is kept as a clip around it.

@@ -21,10 +21,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The one dependency, and a departure from "zero dependencies": RGBAColor32 converts implicitly to and from
-         SharpAstro.VectorGraphics.Rgba32 (the stack's one colour type), and C# cannot declare that conversion
-         outside the two types. DIR.Lib's UI hands its colours to scenes through it. Vector itself has none. -->
-    <ProjectReference Include="..\SharpAstro.Vector\SharpAstro.Vector.csproj" />
+    <!-- The one dependency (4.0): the colour, RGBAColor32, lives in Abstractions, which depends on nothing, so the
+         drawing surface and the vector scene share it without referencing each other. It also gives RgbaImage
+         IImageDecoder, for RgbaImage.TryDecode<TDecoder>. -->
+    <ProjectReference Include="..\SharpAstro.Codecs.Abstractions\SharpAstro.Codecs.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -112,7 +112,7 @@ var options = new SvgReadOptions
 {
     ElementId = "glyph14",
     ViewportWidth = 1000, ViewportHeight = 1000,           // the em square
-    CurrentColor = new Rgba32(32, 32, 32),
+    CurrentColor = new RGBAColor32(32, 32, 32),
     CustomProperties = new Dictionary<string, string> { ["--color0"] = "#c02020" },
 };
 VectorScene glyph = SvgReader.Read(documentBytes, options).Scene;   // a part of a larger array is not copied

@@ -73,13 +73,13 @@ public class RGBAColor32Tests
     [InlineData(0, 0, 0, 0)]
     [InlineData(255, 128, 1, 255)]
     [InlineData(12, 200, 99, 77)]
-    public void ConvertsToRgba32AndBack_Unchanged(byte r, byte g, byte b, byte a)
+    public void IsFourBytes_RedGreenBlueAlpha_InThatOrder(byte r, byte g, byte b, byte a)
     {
-        var color = new RGBAColor32(r, g, b, a);
-        SharpAstro.VectorGraphics.Rgba32 scene = color;
+        // The one colour type since 4.0 (the scene's Rgba32 was the same four bytes): a span of them is RGBA8, as an
+        // RgbaImage's pixels and a decoder's RGBA8 output are laid out.
+        System.Runtime.CompilerServices.Unsafe.SizeOf<RGBAColor32>().ShouldBe(4);
+        RGBAColor32[] colours = [new(r, g, b, a)];
 
-        scene.ShouldBe(new SharpAstro.VectorGraphics.Rgba32(r, g, b, a));
-        RGBAColor32 back = scene;
-        back.ShouldBe(color);
+        System.Runtime.InteropServices.MemoryMarshal.AsBytes(colours.AsSpan()).ToArray().ShouldBe([r, g, b, a]);
     }
 }

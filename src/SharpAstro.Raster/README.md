@@ -15,15 +15,22 @@ draw a `SharpAstro.Vector` scene yet.
 
 ## One dependency
 
-It references `SharpAstro.Vector` and nothing else. That is the one departure from "zero dependencies": `RGBAColor32`
-converts implicitly to and from `SharpAstro.VectorGraphics.Rgba32`, the stack's one colour type, and C# cannot
-declare that conversion outside the two types. `SharpAstro.Vector` itself has no dependencies.
+It references `SharpAstro.Codecs.Abstractions` and nothing else (since 4.0; before, `SharpAstro.Vector`).
+Abstractions depends on nothing and holds `RGBAColor32`, the stack's one colour type, which the vector scene uses
+too, so neither package references the other for it.
 
-## RasterImage and RgbaImage
+## Decoding straight into an RgbaImage
 
-`SharpAstro.Codecs.Abstractions.RasterImage` is a decoded, codec-neutral raster; `RgbaImage` is a mutable surface.
-They are kept apart. The adopting constructor, `new RgbaImage(width, height, pixels)`, wraps a decoded RGBA8 array
-at no cost. There is no conversion method, because it would make this package depend on Abstractions.
+`RgbaImage.TryDecode<TDecoder>(data, out var image)` reads the size from any `IImageDecoder`, makes the image and
+has the decoder write its RGBA8 into the image's own buffer: no second array, no copy. One format:
+`RgbaImage.TryDecode<PngImageDecoder>(bytes, out var image)`. Whatever the bytes are:
+`RgbaImage.TryDecode<AnyImageDecoder>(bytes, out var image)` (`AnyImageDecoder` is in the `SharpAstro.Codecs`
+facade, which this package does not reference). This is the display tier: 8-bit code values, no ICC applied, so
+it is colour-correct for sRGB-like content.
+
+`SharpAstro.Codecs.Abstractions.RasterImage`, the fidelity tier, keeps the source's bit depth and channels and stays
+a separate type. The adopting constructor, `new RgbaImage(width, height, pixels)`, wraps an RGBA8 array such as its
+`ToRgba8()` at no cost.
 
 ## Drawing
 

@@ -18,7 +18,7 @@ public sealed class SvgSceneTests
     public void ByDefault_AShapeIsFilledBlack_AndNotStroked()
     {
         VectorShape shape = OnlyShape($"{Rect}/>");
-        shape.Fill.ShouldBe(new VectorFill(new SolidPaint(new Rgba32(0, 0, 0)), 1f, FillRule.NonZero));
+        shape.Fill.ShouldBe(new VectorFill(new SolidPaint(new RGBAColor32(0, 0, 0)), 1f, FillRule.NonZero));
         shape.Stroke.ShouldBeNull();
         shape.Transform.ShouldBe(Matrix3x2.Identity);
         shape.Id.ShouldBeNull();
@@ -28,7 +28,7 @@ public sealed class SvgSceneTests
     public void AStroke_HasTheInitialValues_UntilPropertiesChangeThem()
     {
         VectorStroke stroke = OnlyShape($"{Rect} stroke=\"red\"/>").Stroke.ShouldNotBeNull();
-        stroke.Paint.ShouldBe(new SolidPaint(new Rgba32(255, 0, 0)));
+        stroke.Paint.ShouldBe(new SolidPaint(new RGBAColor32(255, 0, 0)));
         (stroke.Opacity, stroke.Width, stroke.Cap, stroke.Join, stroke.MiterLimit, stroke.DashOffset)
             .ShouldBe((1f, 1f, LineCap.Butt, LineJoin.Miter, 4f, 0f));
         stroke.Dashes.ShouldBeEmpty();
@@ -72,7 +72,7 @@ public sealed class SvgSceneTests
     [InlineData("rebeccapurple", 102, 51, 153, 255)]
     public void Colours_AreRead(string value, int r, int g, int b, int a)
     {
-        FillColor(OnlyShape($"{Rect} fill=\"{value}\"/>")).ShouldBe(new Rgba32((byte)r, (byte)g, (byte)b, (byte)a));
+        FillColor(OnlyShape($"{Rect} fill=\"{value}\"/>")).ShouldBe(new RGBAColor32((byte)r, (byte)g, (byte)b, (byte)a));
     }
 
     [Theory]
@@ -86,7 +86,7 @@ public sealed class SvgSceneTests
     public void AnInvalidPaint_IsIgnored_AsIfItWereNotWritten_AndReported(string value)
     {
         SvgDocument document = Doc($"<g fill=\"blue\">{Rect} fill=\"{value}\"/></g>");
-        FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor(document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>()).ShouldBe(new RGBAColor32(0, 0, 255));
         document.Issues.ShouldContain(new SvgIssue(SvgIssueKind.Invalid, "fill", 1));
     }
 
@@ -103,8 +103,8 @@ public sealed class SvgSceneTests
         var different = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (string name in SvgNamedColors.Names)
         {
-            SvgNamedColors.TryGet(name, out Rgba32 ours).ShouldBeTrue();
-            SvgNamedColors.TryGet(name.ToUpperInvariant(), out Rgba32 upper).ShouldBeTrue();
+            SvgNamedColors.TryGet(name, out RGBAColor32 ours).ShouldBeTrue();
+            SvgNamedColors.TryGet(name.ToUpperInvariant(), out RGBAColor32 upper).ShouldBeTrue();
             upper.ShouldBe(ours);
             byte[] theirs;
             try
@@ -116,9 +116,9 @@ public sealed class SvgSceneTests
                 different[name] = "not a name ImageMagick knows";
                 continue;
             }
-            if (theirs[0] != ours.R || theirs[1] != ours.G || theirs[2] != ours.B)
+            if (theirs[0] != ours.Red || theirs[1] != ours.Green || theirs[2] != ours.Blue)
             {
-                different[name] = $"{ours.R},{ours.G},{ours.B} vs {theirs[0]},{theirs[1]},{theirs[2]}";
+                different[name] = $"{ours.Red},{ours.Green},{ours.Blue} vs {theirs[0]},{theirs[1]},{theirs[2]}";
             }
         }
         different.ShouldBe(ExpectedNameDifferences);
@@ -143,15 +143,15 @@ public sealed class SvgSceneTests
         VectorShape[] shapes = [.. document.Scene.Nodes.Cast<VectorShape>()];
         shapes.Length.ShouldBe(3);
 
-        FillColor(shapes[0]).ShouldBe(new Rgba32(255, 0, 0));
+        FillColor(shapes[0]).ShouldBe(new RGBAColor32(255, 0, 0));
         shapes[0].Fill!.Rule.ShouldBe(FillRule.EvenOdd);
-        StrokeColor(shapes[0]).ShouldBe(new Rgba32(0, 0, 255));
+        StrokeColor(shapes[0]).ShouldBe(new RGBAColor32(0, 0, 255));
         shapes[0].Stroke!.Width.ShouldBe(3f);
 
-        FillColor(shapes[1]).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor(shapes[1]).ShouldBe(new RGBAColor32(0, 0, 255));
         shapes[1].Stroke.ShouldBeNull();
 
-        FillColor(shapes[2]).ShouldBe(new Rgba32(255, 0, 0));
+        FillColor(shapes[2]).ShouldBe(new RGBAColor32(255, 0, 0));
         shapes[2].Stroke!.Width.ShouldBe(7f);
         document.Issues.ShouldBeEmpty();
     }
@@ -163,10 +163,10 @@ public sealed class SvgSceneTests
             "<g color=\"red\"><g fill=\"currentColor\" stroke=\"currentcolor\">" +
             $"{Rect}/>{Rect} color=\"blue\"/>{Rect} style=\"color: rgb(0,255,0)\"/></g></g>");
         VectorShape[] shapes = [.. document.Scene.Nodes.Cast<VectorShape>()];
-        FillColor(shapes[0]).ShouldBe(new Rgba32(255, 0, 0));
-        FillColor(shapes[1]).ShouldBe(new Rgba32(0, 0, 255));
-        StrokeColor(shapes[1]).ShouldBe(new Rgba32(0, 0, 255));
-        FillColor(shapes[2]).ShouldBe(new Rgba32(0, 255, 0));
+        FillColor(shapes[0]).ShouldBe(new RGBAColor32(255, 0, 0));
+        FillColor(shapes[1]).ShouldBe(new RGBAColor32(0, 0, 255));
+        StrokeColor(shapes[1]).ShouldBe(new RGBAColor32(0, 0, 255));
+        FillColor(shapes[2]).ShouldBe(new RGBAColor32(0, 255, 0));
     }
 
     [Theory]
@@ -377,7 +377,7 @@ public sealed class SvgSceneTests
         group.Opacity.ShouldBe(0.5f);
         group.Children.Length.ShouldBe(2);
         var shape = (VectorShape)group.Children[0];
-        FillColor(shape).ShouldBe(new Rgba32(255, 0, 0));
+        FillColor(shape).ShouldBe(new RGBAColor32(255, 0, 0));
         // The root's transform is in picture units, outside the viewBox mapping (scale 2 here).
         Map(shape, 1, 1).ShouldBe(new Vector2(12, 2));
     }

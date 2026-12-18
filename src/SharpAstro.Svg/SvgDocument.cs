@@ -81,7 +81,7 @@ public sealed record SvgReadOptions
     /// What <c>currentColor</c> is where the document sets no <c>color</c>: the colour of the text around the
     /// picture. Black when not given.
     /// </summary>
-    public Rgba32 CurrentColor { get; init; } = new(0, 0, 0);
+    public RGBAColor32 CurrentColor { get; init; } = new(0, 0, 0);
 
     /// <summary>
     /// CSS custom properties the surroundings define, by name with the two dashes (<c>--color0</c>), for the

@@ -103,6 +103,7 @@ public static class ImageCodecs
     private delegate bool TryDecodeIntoRgba8Fn(ReadOnlySpan<byte> data, Span<byte> rgbaDestination);
 
     private readonly record struct Entry(
+        int SignatureLength,
         CanDecodeFn CanDecode,
         TryReadInfoFn TryReadInfo,
         TryDecodeFn TryDecode,
@@ -146,7 +147,13 @@ public static class ImageCodecs
     ];
 
     private static Entry Register<T>() where T : IImageDecoder =>
-        new(T.CanDecode, T.TryReadInfo, T.TryDecode, T.TryDecodeIntoRgba8);
+        new(T.SignatureLength, T.CanDecode, T.TryReadInfo, T.TryDecode, T.TryDecodeIntoRgba8);
+
+    /// <summary>
+    /// The most leading bytes any registered codec's sniff needs: <see cref="AnyImageDecoder.SignatureLength"/>.
+    /// Declared after the registry, so the registry is filled when this is worked out.
+    /// </summary>
+    internal static int LongestSignature { get; } = _registry.Max(entry => entry.SignatureLength);
 
     /// <summary>
     /// Decodes <paramref name="data"/> into a codec-neutral <see cref="IDecodedImage"/>

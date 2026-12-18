@@ -255,7 +255,7 @@ internal readonly record struct SvgAffine(double A, double B, double C, double D
 /// <summary>CSS colours as SVG uses them: hex, <c>rgb()</c> / <c>rgba()</c>, <c>hsl()</c> / <c>hsla()</c>, the named colours and <c>transparent</c>.</summary>
 internal static class SvgColor
 {
-    public static bool TryParse(ReadOnlySpan<char> text, out Rgba32 color)
+    public static bool TryParse(ReadOnlySpan<char> text, out RGBAColor32 color)
     {
         color = default;
         text = text.Trim();
@@ -274,13 +274,13 @@ internal static class SvgColor
 
         if (text.Equals("transparent", StringComparison.OrdinalIgnoreCase))
         {
-            color = new Rgba32(0, 0, 0, 0);
+            color = new RGBAColor32(0, 0, 0, 0);
             return true;
         }
         return SvgNamedColors.TryGet(text, out color);
     }
 
-    private static bool TryParseHex(ReadOnlySpan<char> hex, out Rgba32 color)
+    private static bool TryParseHex(ReadOnlySpan<char> hex, out RGBAColor32 color)
     {
         color = default;
         Span<byte> v = stackalloc byte[8];
@@ -291,13 +291,13 @@ internal static class SvgColor
             v[i] = (byte)Convert.ToInt32(hex.Slice(i, 1).ToString(), 16);
         }
         color = hex.Length <= 4
-            ? new Rgba32((byte)(v[0] * 17), (byte)(v[1] * 17), (byte)(v[2] * 17), hex.Length == 4 ? (byte)(v[3] * 17) : (byte)255)
-            : new Rgba32((byte)(v[0] * 16 + v[1]), (byte)(v[2] * 16 + v[3]), (byte)(v[4] * 16 + v[5]), hex.Length == 8 ? (byte)(v[6] * 16 + v[7]) : (byte)255);
+            ? new RGBAColor32((byte)(v[0] * 17), (byte)(v[1] * 17), (byte)(v[2] * 17), hex.Length == 4 ? (byte)(v[3] * 17) : (byte)255)
+            : new RGBAColor32((byte)(v[0] * 16 + v[1]), (byte)(v[2] * 16 + v[3]), (byte)(v[4] * 16 + v[5]), hex.Length == 8 ? (byte)(v[6] * 16 + v[7]) : (byte)255);
         return true;
     }
 
     /// <summary>Three components and an optional alpha, separated by commas or by spaces with <c>/</c> before the alpha.</summary>
-    private static bool TryParseFunction(ReadOnlySpan<char> inner, bool hsl, out Rgba32 color)
+    private static bool TryParseFunction(ReadOnlySpan<char> inner, bool hsl, out RGBAColor32 color)
     {
         color = default;
         var scanner = new SvgScanner(inner);
@@ -346,7 +346,7 @@ internal static class SvgColor
             g = percent[0] ? values[1] * 255.0 / 100.0 : values[1];
             b = percent[0] ? values[2] * 255.0 / 100.0 : values[2];
         }
-        color = new Rgba32(ToByte(r), ToByte(g), ToByte(b), ToByte(alpha * 255.0));
+        color = new RGBAColor32(ToByte(r), ToByte(g), ToByte(b), ToByte(alpha * 255.0));
         return true;
     }
 
@@ -405,22 +405,22 @@ internal static class SvgNamedColors
         "springgreen=00ff7f;steelblue=4682b4;tan=d2b48c;teal=008080;thistle=d8bfd8;tomato=ff6347;turquoise=40e0d0;" +
         "violet=ee82ee;wheat=f5deb3;white=ffffff;whitesmoke=f5f5f5;yellow=ffff00;yellowgreen=9acd32";
 
-    private static readonly Dictionary<string, Rgba32> Colors = Build();
+    private static readonly Dictionary<string, RGBAColor32> Colors = Build();
 
     /// <summary>Every name in the table, for tests.</summary>
     internal static IReadOnlyCollection<string> Names => Colors.Keys;
 
-    public static bool TryGet(ReadOnlySpan<char> name, out Rgba32 color) =>
+    public static bool TryGet(ReadOnlySpan<char> name, out RGBAColor32 color) =>
         Colors.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out color);
 
-    private static Dictionary<string, Rgba32> Build()
+    private static Dictionary<string, RGBAColor32> Build()
     {
-        var colors = new Dictionary<string, Rgba32>(StringComparer.OrdinalIgnoreCase);
+        var colors = new Dictionary<string, RGBAColor32>(StringComparer.OrdinalIgnoreCase);
         foreach (string entry in Table.Split(';'))
         {
             int eq = entry.IndexOf('=');
             uint rgb = Convert.ToUInt32(entry[(eq + 1)..], 16);
-            colors.Add(entry[..eq], new Rgba32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+            colors.Add(entry[..eq], new RGBAColor32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
         }
         return colors;
     }

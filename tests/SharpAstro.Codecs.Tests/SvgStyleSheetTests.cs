@@ -13,8 +13,8 @@ public sealed class SvgStyleSheetTests
     {
         document = Doc($"<style>{css}</style>{body}");
         VectorShape target = Find(document.Scene.Nodes, "t").ShouldNotBeNull();
-        Rgba32 c = FillColor(target);
-        return $"{c.R},{c.G},{c.B}";
+        RGBAColor32 c = FillColor(target);
+        return $"{c.Red},{c.Green},{c.Blue}";
     }
 
     private static string Fill(string css, string body) => Fill(css, body, out _);
@@ -125,7 +125,7 @@ public sealed class SvgStyleSheetTests
     [Fact]
     public void WithoutASheet_ImportantInAStyleAttribute_StillWins()
     {
-        FillColor(OnlyShape("<rect width=\"1\" height=\"1\" style=\"fill: red !important; fill: lime\"/>")).ShouldBe(new Rgba32(255, 0, 0));
+        FillColor(OnlyShape("<rect width=\"1\" height=\"1\" style=\"fill: red !important; fill: lime\"/>")).ShouldBe(new RGBAColor32(255, 0, 0));
     }
 
     [Fact]
@@ -142,8 +142,8 @@ public sealed class SvgStyleSheetTests
             "<style media=\"print\">rect { fill: blue }</style>" +
             "<style media=\"screen, print\">rect { stroke: #00f }</style>");
         VectorShape shape = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>();
-        FillColor(shape).ShouldBe(new Rgba32(255, 0, 0));
-        StrokeColor(shape).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor(shape).ShouldBe(new RGBAColor32(255, 0, 0));
+        StrokeColor(shape).ShouldBe(new RGBAColor32(0, 0, 255));
         shape.Stroke!.Width.ShouldBe(3f);
         document.Issues.ShouldBeEmpty();
     }
@@ -205,8 +205,8 @@ public sealed class SvgStyleSheetTests
             "<style>g rect { fill: red } use rect { fill: lime }</style>" +
             "<defs><g><rect id=\"t\" width=\"1\" height=\"1\"/></g></defs><use href=\"#t\" stroke=\"blue\"/>");
         VectorShape shape = document.Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>();
-        FillColor(shape).ShouldBe(new Rgba32(255, 0, 0));
-        StrokeColor(shape).ShouldBe(new Rgba32(0, 0, 255));
+        FillColor(shape).ShouldBe(new RGBAColor32(255, 0, 0));
+        StrokeColor(shape).ShouldBe(new RGBAColor32(0, 0, 255));
     }
 
     [Fact]

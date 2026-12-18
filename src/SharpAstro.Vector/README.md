@@ -1,6 +1,6 @@
 # SharpAstro.Vector
 
-A format-neutral vector scene for .NET, with no dependencies. The namespace is `SharpAstro.VectorGraphics`
+A format-neutral vector scene for .NET. Its one dependency is `SharpAstro.Codecs.Abstractions`, for the colour (4.0). The namespace is `SharpAstro.VectorGraphics`
 (not `SharpAstro.Vector`, which would hide `System.Numerics.Vector` from any consumer in a `SharpAstro.*` namespace).
 
 - `VectorScene`: nodes in painting order, in a y-down coordinate system of a given width and height.
@@ -16,7 +16,8 @@ A format-neutral vector scene for .NET, with no dependencies. The namespace is `
 - `SolidPaint`, `LinearGradientPaint`, `RadialGradientPaint` (two circles), `PatternPaint` (a repeated tile): what a
   fill or stroke paints with. A gradient carries its stops, its extend mode and a transform from gradient space to
   the shape's coordinates; a pattern carries its tile's content, the tile and such a transform.
-- `Rgba32`: an sRGB colour, 8 bits a channel, alpha not premultiplied.
+- `RGBAColor32` (in `SharpAstro.Codecs.Abstractions`, namespace `SharpAstro.Raster`): an sRGB colour, 8 bits a channel,
+  alpha not premultiplied, the one colour type of the stack. Until 4.0 the scene had its own `Rgba32`.
 
 `VectorSceneFile.Write` / `Read` turn a scene into bytes and back: a binary form that loads 15 to 50 times faster than
 an SVG is read. It is a bake and cache format, not an interchange format, and it is not reliably smaller than the SVG.
