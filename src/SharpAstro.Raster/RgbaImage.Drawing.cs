@@ -1,7 +1,7 @@
 namespace SharpAstro.Raster;
 
-// Lines, polylines and ellipses, cut into spans by ShapeSpans (which DIR.Lib's Renderer walks too, so each shape has
-// one implementation) and filled here. The lines are DIR.Lib's RgbaImageRenderer drawing (taken from DIR.Lib commit
+// Lines, polylines and ellipses, cut into spans by ShapeSpans (which DIR.Lib's Renderer can walk too from DIR.Lib 14.2,
+// so each shape can have one implementation) and filled here. The lines are DIR.Lib's RgbaImageRenderer drawing (taken from DIR.Lib commit
 // 2486c72, the arithmetic unchanged); the ellipses follow one rule since 4.4, a pixel is drawn when its centre is in the
 // shape. None of it is anti-aliased; only PolygonRasterizer is. Every write goes through FillRect, so the clip and the
 // content transform apply to all of it as they do to a rectangle.

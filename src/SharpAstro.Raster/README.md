@@ -54,8 +54,8 @@ pixel is written twice, so a translucent colour blends evenly.
 
 `ShapeSpans` cuts the same lines and ellipses into spans of whole pixels and hands each to an `ISpanSink`
 (`Fill(x0, y0, x1, y1)`, a half-open box, never empty): `Line`, `FilledEllipse` and `EllipseOutline`. `RgbaImage`
-draws through them, and so does DIR.Lib's `Renderer` where a backend has no drawing of its own, so a surface that can
-fill a rectangle draws the same pixels as `RgbaImage`. The sink is passed by `ref`, so a struct sink costs no
+draws through them, and from DIR.Lib 14.2 so does DIR.Lib's `Renderer` where a backend has no drawing of its own (until
+then it keeps its own ellipse code), so a surface that can fill a rectangle can draw the same pixels as `RgbaImage`. The sink is passed by `ref`, so a struct sink costs no
 allocation and no interface call.
 
 ## Example
