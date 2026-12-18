@@ -274,7 +274,6 @@ PYEOF
     printf '  %-24s %6s bytes\n' "$IA_CROP.jp2" "$(wc -c < "$crop")"
 fi
 
-[ -z "${ONLY:-}" ] || exit 0
 
 # Four components, which no PNM carries, so the source is a planar .raw (what
 # opj_compress reads with -F) and lives in a directory of its own beside the
@@ -283,8 +282,20 @@ fi
 RAW_OUT="$HERE/../../Fixtures/jpeg2000-raw"
 mkdir -p "$RAW_OUT"
 echo "[jpeg2000 fixtures] writing raw-sourced codestreams to $RAW_OUT"
+if selected cmyk16; then
 "$PY" "$HERE/gen-sources.py" "$RAW_OUT/cmyk16.raw" planar4 16 16 > /dev/null
 "$COMPRESS" -i "$RAW_OUT/cmyk16.raw" -o "$RAW_OUT/cmyk16.j2k" -F 16,16,4,8,u -mct 0 -n 3 > /dev/null 2>&1
 "$DECOMPRESS" -i "$RAW_OUT/cmyk16.j2k" -o "$SCRATCH/rt.raw" > /dev/null 2>&1
 cmp -s "$RAW_OUT/cmyk16.raw" "$SCRATCH/rt.raw" || { echo "    cmyk16 NOT LOSSLESS -- refusing to commit it" >&2; exit 1; }
 printf '  %-24s %6s bytes  %s\n' "cmyk16.j2k" "$(wc -c < "$RAW_OUT/cmyk16.j2k")" "-F 16,16,4,8,u -mct 0 -n 3"
+fi
+
+# Four components through the 9/7 wavelet (-I). Lossy, so the raw source is not the answer and goes to the
+# scratch folder; opj_compress keeps its default MCT on components 0 to 2, which puts a colour transform
+# (ICT) on a four-component image.
+if selected cmyk64-97; then
+    "$PY" "$HERE/gen-sources.py" "$SCRATCH/cmyk64-97.raw" planar4 64 64 > /dev/null
+    "$COMPRESS" -i "$SCRATCH/cmyk64-97.raw" -o "$RAW_OUT/cmyk64-97.j2k" -F 64,64,4,8,u -I > /dev/null 2>&1
+    "$DECOMPRESS" -i "$RAW_OUT/cmyk64-97.j2k" -o "$SCRATCH/rt97.raw" > /dev/null 2>&1 || { echo "    cmyk64-97 does not decode" >&2; exit 1; }
+    printf '  %-24s %6s bytes  %s\n' "cmyk64-97.j2k" "$(wc -c < "$RAW_OUT/cmyk64-97.j2k")" "-F 64,64,4,8,u -I"
+fi

@@ -2,8 +2,9 @@
 # SharpAstro.Jpeg2000's pixel passes: the shared round/shift/clamp (PixelLevel) and DecodeGray8's pass.
 # An entry: (what the bug is, the file, which tests must see it, the text to find exactly once, what to put there).
 # When the code under a bug changes, the run says NOT APPLIED and fails: update the entry, do not delete it.
-FILTER = 'FullyQualifiedName~Jpeg2000Gray8|FullyQualifiedName~Jpeg2000Rgba8|FullyQualifiedName~Jpeg2000ReducedResolution'
+FILTER = 'FullyQualifiedName~Jpeg2000Gray8|FullyQualifiedName~Jpeg2000Cmyk8|FullyQualifiedName~Jpeg2000Rgba8|FullyQualifiedName~Jpeg2000ReducedResolution'
 G = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Gray8.cs'
+C = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Cmyk8.cs'
 L = 'src/SharpAstro.Jpeg2000/PixelLevel.cs'
 M = [
  ('gray8: the scalar tail stops one pixel short', G, 'codecs',
@@ -21,4 +22,16 @@ M = [
  ('the upper rail of the shared 5/3 vector clamp is maximum - 1', L, 'codecs',
   'Vector.Max(Vector.Min(samples + shift, maximum), Vector<int>.Zero)',
   'Vector.Max(Vector.Min(samples + shift, maximum - Vector<int>.One), Vector<int>.Zero)'),
+ ('cmyk8: the scalar integer tail stops one pixel short', C, 'codecs',
+  'for (; i < output.Length / 4; i++)\n        {\n            var o = i * 4;\n            output[o] = Level(p0[i], shift, maximum);\n            output[o + 1] = Level(p1[i], shift, maximum);\n            output[o + 2] = Level(p2[i], shift, maximum);\n            output[o + 3] = Level(p3[i], shift, maximum);\n        }\n    }\n}',
+  'for (; i < output.Length / 4 - 1; i++)\n        {\n            var o = i * 4;\n            output[o] = Level(p0[i], shift, maximum);\n            output[o + 1] = Level(p1[i], shift, maximum);\n            output[o + 2] = Level(p2[i], shift, maximum);\n            output[o + 3] = Level(p3[i], shift, maximum);\n        }\n    }\n}'),
+ ('cmyk8: components 0 and 1 swapped in the integer word', C, 'codecs',
+  '(Level(Vector.LoadUnsafe(ref a, (nuint)i))\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref b, (nuint)i)), 8)\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref c, (nuint)i)), 16)\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref d, (nuint)i)), 24)).StoreUnsafe(ref o, (nuint)i);\n            }\n\n            Vector<uint> Level(Vector<int>',
+  '(Level(Vector.LoadUnsafe(ref b, (nuint)i))\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref a, (nuint)i)), 8)\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref c, (nuint)i)), 16)\n                 | Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref d, (nuint)i)), 24)).StoreUnsafe(ref o, (nuint)i);\n            }\n\n            Vector<uint> Level(Vector<int>'),
+ ('cmyk8: the fourth byte of a float pixel is left at 255', C, 'codecs',
+  '| Vector.ShiftLeft(Level(Vector.LoadUnsafe(ref d, (nuint)i)), 24)).StoreUnsafe(ref o, (nuint)i);\n            }\n\n            Vector<uint> Level(Vector<float>',
+  '| 0xFF000000u).StoreUnsafe(ref o, (nuint)i);\n            }\n\n            Vector<uint> Level(Vector<float>'),
+ ('cmyk8: the float scalar tail truncates instead of rounding', C, 'codecs',
+  'output[o] = Level(p0[i], shift, maximum);\n            output[o + 1] = Level(p1[i], shift, maximum);\n            output[o + 2] = Level(p2[i], shift, maximum);\n            output[o + 3] = Level(p3[i], shift, maximum);\n        }\n    }\n\n    internal static void CmykFromIntegers',
+  'output[o] = Level((float)Math.Truncate(p0[i]), shift, maximum);\n            output[o + 1] = Level((float)Math.Truncate(p1[i]), shift, maximum);\n            output[o + 2] = Level((float)Math.Truncate(p2[i]), shift, maximum);\n            output[o + 3] = Level((float)Math.Truncate(p3[i]), shift, maximum);\n        }\n    }\n\n    internal static void CmykFromIntegers'),
 ]
