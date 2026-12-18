@@ -124,15 +124,18 @@ public sealed class SvgReaderTests
         }
         doctype.Append("]>");
         doctype.Length.ShouldBeLessThan(1000);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        Refused(doctype + Wrap("<desc>&e9;</desc>"));
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
 
-        // The same limit, set by the caller: a harmless entity is over a limit of nothing, and inside one of its size.
+        // The limit, set by the caller, first: a harmless entity is over a limit of nothing, and inside one of its size.
+        // A setting that never reached the XmlReader fails here, at once, and not by expanding the bomb below.
         string small = "<!DOCTYPE svg [<!ENTITY c \"red\">]>" + Wrap("<rect width=\"1\" height=\"1\" fill=\"&c;\"/>");
         Should.Throw<InvalidDataException>(() => SvgReader.Parse(small, new SvgReadOptions { MaxEntityCharacters = 2 }));
         FillColor(SvgReader.Parse(small, new SvgReadOptions { MaxEntityCharacters = 3 }).Scene.Nodes.ShouldHaveSingleItem().ShouldBeOfType<VectorShape>())
             .ShouldBe(new RGBAColor32(255, 0, 0));
+
+        // The default is pinned: a raised one would let the bomb expand for minutes, so it fails here first.
+        SvgReadOptions.Default.MaxEntityCharacters.ShouldBe(1L << 22);
+        // The XmlReader refuses at its limit, so no more than that is ever expanded; its message names the limit.
+        Refused(doctype + Wrap("<desc>&e9;</desc>")).Message.ShouldContain("MaxCharactersFromEntities");
     }
 
     [Fact]

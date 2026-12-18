@@ -175,10 +175,14 @@ public sealed class SvgRung4Tests
         for (int i = 1; i <= 40; i++) body.Append($"<g style=\"--v{i}: var(--v{i - 1}) var(--v{i - 1})\">");
         body.Append("<rect width=\"1\" height=\"1\" fill=\"var(--v40)\"/>").Insert(body.Length, "</g>", 41);
         body.Length.ShouldBeLessThan(3000);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        Should.Throw<InvalidDataException>(() => Doc(body.ToString(), options: new SvgReadOptions { MaxCharacters = 1 << 16 }))
+        var options = new SvgReadOptions { MaxCharacters = 1 << 16 };
+        var counts = new SvgReadCounts();
+        Should.Throw<InvalidDataException>(() => SvgReader.Parse(SvgTestSupport.Wrap(body.ToString()), options, counts))
             .Message.ShouldContain("var()");
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        // The budget stopped it: it was spent past its end. Each stored value was itself substituted within the budget, so
+        // the last one overshoots by at most the budget, never by a doubling more.
+        counts.CharactersSubstituted.ShouldBeGreaterThan(options.MaxCharacters);
+        counts.CharactersSubstituted.ShouldBeLessThanOrEqualTo(2 * options.MaxCharacters);
     }
 
     // ---- currentColor from the surroundings -----------------------------------------------------------------------
