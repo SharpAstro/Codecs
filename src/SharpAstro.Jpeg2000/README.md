@@ -32,6 +32,9 @@ if (Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1) is { } rgba)
 if (Jpeg2000Decoder.DecodeGray8(jp2, reduce: 1) is { } mask)
     Apply(mask.Gray, mask.Width, mask.Height);
 
+// The facade (SharpAstro.Codecs / Jpeg2000ImageDecoder.TryDecode) does the same for grey and RGB: its raster
+// (UInt8 up to 8 bits, UInt16 above) is built straight from the planes, each sample written once.
+
 // For CMYK: four 8-bit components straight to four bytes a pixel in codestream order, as coded (null for anything
 // else). No inversion or colour conversion: that is the caller's (the PDF's /ColorSpace or the JP2 colr box says
 // what the components mean). Four bytes a pixel is RGBA's size, so convert in place, with no second array.

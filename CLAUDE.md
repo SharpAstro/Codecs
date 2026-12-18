@@ -791,6 +791,25 @@ allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things t
   image's samples. A repeat of a size, or of one a little smaller, allocates ~4 bytes a pixel. `Release()` may come from any thread: a decode holding the scratch empties it as it ends, and a decode starting during a
   release runs without it. Two decodes on one scratch is a caller bug and throws.
 
+**Three more direct paths (4.3), each a pixel pass over the planes with no interleaved `ushort[]`** (measured by
+`--jpeg2000-alloc-report`; the table is in the 4.3 CHANGELOG entry): `DecodeGray8` (one 8-bit component to a byte a pixel, a
+soft mask), `DecodeCmyk8` (four 8-bit components to four bytes a pixel, colour conversion the caller's) and the facade's
+`TryDecode` (`Jpeg2000ImageDecoder.ToRaster`: UInt8 up to 8 bits, host-order UInt16 above, scaled as before, each sample
+written once, no second array). Rules that hold for all of them:
+
+- **One shared round, shift and clamp: `PixelLevel`.** Every pixel pass (RGBA, Gray8, Cmyk8, the raster) calls it, so a
+  rounding rule is changed in one place. A pass reads **`Bounds.Area` samples, never `.Length`** (a scratch array may be
+  up to a quarter longer than the image).
+- **The references are kept, not deleted.** `Jpeg2000ImageDecoder.ToRasterFromSamples(Decode(..))` is the reference the
+  facade raster is tested against, and `LevelShift` (the old interleaved shift) the one for the level; the direct paths must
+  equal them byte for byte (`Jpeg2000RasterTests`, `Jpeg2000Gray8Tests`, `Jpeg2000Cmyk8Tests`).
+- **`Fixtures/jpeg2000-lossy/cmyk64-97.j2k`** is four components through 9/7 with ICT, the one fixture that reaches the
+  four-component float pass with a colour transform pending.
+- **`tests/mutation/lists/jpeg2000-pixels.py`** holds the pixel passes' deliberate bugs (14 entries); run two or three
+  locally with `--only`, the whole list in CI's `Mutation check`.
+- **The facade's `TryDecode` has no scratch overload** and no reduce: `ToRaster(data, reduce)` is internal for the tests
+  and the benchmark.
+
 ### Registered with the facade in 3.16
 
 JP2 and raw J2K both have magic bytes (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A` and `FF 4F FF 51`), and
@@ -1363,6 +1382,9 @@ runs the tests and puts the file back; a bug no test sees is a missing test. Eve
 the `Mutation check` workflow (`.github/workflows/mutation.yml`), six shards, started from the Actions tab or by putting
 the label `mutation` on a pull request; it is not part of CI/CD and blocks nothing.
 
+- **A list may set `FILTER`** (the `dotnet test` filter for its `codecs` tests; the default is the SVG one) and **the
+  `codecs` tests, the file edits and the build run in the repository the list lives in** (the repo root derived from the
+  list's path), not in the folder the runner sits in: `jpeg2000-pixels.py` runs the JPEG 2000 tests from this plane.
 - The workflow puts Fonts.Lib beside this repository (`tests/mutation/sibling.sh`; the branch is the workflow's input,
   else the one `tests/mutation/siblings` names, else its default), because a reader bug may only show once text is drawn.
   Fonts.Lib has its own list and the same workflow, and uses this repository's runner.
