@@ -66,8 +66,12 @@ public static partial class Jpeg2000Decoder
         return true;
     }
 
-    /// <summary>The wavelet's planes, with the 9/7 colour transform left for the pixel pass, or null when the image is not 8-bit gray or RGB.</summary>
-    private static Planes? PlanesForRgba8(ReadOnlySpan<byte> data, int reduce, DecodeArrays? kept = null)
+    /// <summary>
+    /// The wavelet's planes, with the 9/7 colour transform left for the pixel pass, or null when the image is not 8-bit
+    /// gray or RGB (or, with <paramref name="requireOneComponent"/>, not 8-bit gray).
+    /// </summary>
+    private static Planes? PlanesForRgba8(
+        ReadOnlySpan<byte> data, int reduce, DecodeArrays? kept = null, bool requireOneComponent = false)
     {
         var codestream = data;
         if (Jp2Reader.LooksLikeJp2(data))
@@ -82,6 +86,7 @@ public static partial class Jpeg2000Decoder
         var header = CodestreamReader.Read(codestream);
         var components = header.Siz.Components;
         if (components.Length is not (1 or 3) || components[0].BitDepth != 8) return null;
+        if (requireOneComponent && components.Length != 1) return null;
 
         // One wavelet for every component, so the planes are all integers or all floats.
         var transform = header.ComponentCoding[0].Transform;
