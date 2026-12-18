@@ -61,6 +61,13 @@ to its output alone (1.1 and 4.2 bytes a pixel). The facade's saving is a quarte
 save more (the old route with one allocates 9.1 bytes a pixel against 20.1) and is not offered. A 16-bit RGB decode took
 about 3.6 s here, nearly all tier-1, which these changes do not touch.
 
+Time of the facade's `TryDecode` on 8-bit RGB at reduce 0, old route against new in one sitting (one run of
+`--jpeg2000-alloc-report`, job j14244, one process, the machine shared with other jobs): one decode after a warm-up,
+`ToRasterFromSamples(Decode)` 171.2 ms against `TryDecode` 153.8 ms; over the 30 rounds on the live heap, 152.2 against
+145.1 ms a round (the old route with a scratch, which the facade does not offer, 127.7). The new route is not slower, so the
+raster pass keeps its scalar body for 3 components at depth 8; a vector body would work on a pass that is a small part of a
+decode whose time is the wavelet and tier-1.
+
 Mutation record: `tests/mutation/lists/jpeg2000-pixels.py` holds 14 deliberate bugs in the pixel passes (grey: a scalar tail
 and a vector loaded twice; `PixelLevel`: truncating instead of rounding, the shift left out, a clamp rail one low;
 CMYK: a tail one short, components swapped, the fourth byte left at 255, truncation; the raster: the `+ max / 2` left
