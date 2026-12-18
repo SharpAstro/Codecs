@@ -18,7 +18,7 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 **New package `SharpAstro.Raster`: a CPU RGBA drawing surface and an anti-aliased polygon rasteriser, moved out of DIR.Lib (Codecs #121).**
 It holds `RgbaImage`, `RGBAColor32`, `ContentTransform` (with `Rotation90`), `CoverageMask` and `PolygonRasterizer`, taken from SharpAstro/DIR.Lib
-commit `2486c72031f8d2f8595109a621f6cd8c713944b8` (branch `perf/coverage-own-pixels`, PR #431, still open when this was cut) with the code unchanged,
+commit `2486c72031f8d2f8595109a621f6cd8c713944b8` (branch `perf/coverage-own-pixels`, PR #431, merged since) with the code unchanged,
 so every pixel is the same; only the namespace and the doc references to types that stay in DIR.Lib (`Renderer{TSurface}`, `RectInt`) changed.
 
 - **Namespace `SharpAstro.Raster`, no type forwarding** from DIR.Lib: its consumers change their `using`s (SharpAstro/DIR.Lib#432).

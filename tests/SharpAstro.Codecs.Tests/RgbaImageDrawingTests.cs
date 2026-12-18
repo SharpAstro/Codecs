@@ -288,17 +288,80 @@ public class RgbaImageDrawingTests
     public void AnEmptyOrUnderTwoPixelBox_DrawsNothing()
     {
         var image = new RgbaImage(20, 20);
-        image.DrawEllipse(5, 5, 6, 6, Opaque);
-        image.DrawEllipse(5, 5, 7, 20, Opaque, 3);   // 2 wide: half width 1, fine, so this one draws; checked below
-        image.FillEllipse(5, 5, 5, 15, Opaque);
-        image.FillEllipse(5, 5, 15, 5, Opaque);
-        Assert.NotEmpty(Lit(image)); // only the 2-wide one drew
-        var only = new RgbaImage(20, 20);
-        only.DrawEllipse(5, 5, 6, 6, Opaque);
-        only.DrawEllipse(5, 5, 6, 15, Opaque);
-        only.FillEllipse(5, 5, 5, 15, Opaque);
-        only.FillEllipse(5, 5, 15, 5, Opaque);
-        Assert.Empty(Lit(only));
+        image.DrawEllipse(5, 5, 6, 6, Opaque);        // 1 x 1: half radius 0
+        image.DrawEllipse(5, 5, 6, 6, Opaque, 3);     // the thick path refuses it too
+        image.DrawEllipse(5, 5, 6, 15, Opaque);       // 1 wide, 10 high
+        image.DrawEllipse(5, 5, 15, 6, Opaque);       // 10 wide, 1 high
+        image.FillEllipse(5, 5, 5, 15, Opaque);       // empty: no width
+        image.FillEllipse(5, 5, 15, 5, Opaque);       // empty: no height
+        Assert.Empty(Lit(image));
+    }
+
+    [Fact]
+    public void ATwoPixelWideBox_DoesDraw()
+    {
+        // The counterpart of the test above: half width 1 is the smallest that draws.
+        var image = new RgbaImage(20, 20);
+        image.DrawEllipse(5, 5, 7, 20, Opaque, 3);
+        Assert.NotEmpty(Lit(image));
+    }
+
+    [Fact]
+    public void AThinEllipseInASixBySixBox_IsTheSixteenPixelsOfRadiusThree()
+    {
+        // Centre (3, 3), radius 3. The midpoint walk (d1 = -15.75, then 11.25 and 9 at x = 1 and 2; d2 = -15.75,
+        // then 29.25) emits the span x 0..1 at y = 3, the point x = 2 at y = 2, and x = 3 at y = 1, 0 and -1,
+        // each mirrored into four quadrants: rows 0 and 6 hold columns 2-4, rows 1 and 5 columns 1 and 5, rows 2
+        // to 4 columns 0 and 6.
+        var image = new RgbaImage(8, 8);
+        image.DrawEllipse(0, 0, 6, 6, Opaque);
+
+        var expected = new List<(int, int)>();
+        foreach (var x in new[] { 2, 3, 4 }) expected.Add((x, 0));
+        foreach (var x in new[] { 1, 5 }) expected.Add((x, 1));
+        foreach (var y in new[] { 2, 3, 4 }) { expected.Add((0, y)); expected.Add((6, y)); }
+        foreach (var x in new[] { 1, 5 }) expected.Add((x, 5));
+        foreach (var x in new[] { 2, 3, 4 }) expected.Add((x, 6));
+        Assert.Equal(expected.OrderBy(p => p.Item2).ThenBy(p => p.Item1).ToList(), Lit(image));
+        Assert.Equal(16, expected.Count);
+    }
+
+    [Fact]
+    public void AThickEllipseOfStrokeThreeInASixBySixBox_IsTheRingBetweenRadiusFourAndTwo()
+    {
+        // Box (2, 2, 8, 8): centre (5, 5), radius 3, stroke 3 so half 1: outer 4, inner 2. Per row dy the outer
+        // half width is round(4 sqrt(1 - dy^2/16)) = 0, 3, 3, 4, 4 for |dy| = 4..0 and the inner is round(2
+        // sqrt(1 - dy^2/4)) = 2 at |dy| 1 and 0, with no hole at |dy| >= 2. Rows with no hole fill
+        // [cx - w, cx + w); the others fill [cx - 4, cx - 2) and [cx + 2, cx + 4). |dy| = 4 fills nothing.
+        var image = new RgbaImage(10, 10);
+        image.DrawEllipse(2, 2, 8, 8, Opaque, 3f);
+
+        var expected = new List<(int, int)>();
+        for (var y = 2; y <= 8; y++)
+        {
+            if (y is 2 or 3 or 7 or 8)
+                for (var x = 2; x <= 7; x++) expected.Add((x, y));
+            else
+                foreach (var x in new[] { 1, 2, 7, 8 }) expected.Add((x, y));
+        }
+        expected = expected.OrderBy(p => p.Item2).ThenBy(p => p.Item1).ToList();
+        Assert.Equal(expected, Lit(image));
+        Assert.Equal(36, expected.Count);
+    }
+
+    [Fact]
+    public void APolylineOfTwoSegments_IsBothSegmentsAndTheirSharedCorner()
+    {
+        // (2,2) -> (10,2) is row 2, columns 2 to 10: 9 pixels. (10,2) -> (10,8) is column 10, rows 2 to 8: 7
+        // pixels. They share (10, 2), so 15.
+        var image = new RgbaImage(16, 16);
+        image.DrawPolyline(new (float X, float Y)[] { (2, 2), (10, 2), (10, 8) }, Opaque);
+
+        var expected = new List<(int, int)>();
+        for (var x = 2; x <= 10; x++) expected.Add((x, 2));
+        for (var y = 3; y <= 8; y++) expected.Add((10, y));
+        Assert.Equal(expected.OrderBy(p => p.Item2).ThenBy(p => p.Item1).ToList(), Lit(image));
+        Assert.Equal(15, expected.Count);
     }
 
     [Fact]
