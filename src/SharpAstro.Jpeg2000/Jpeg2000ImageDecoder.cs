@@ -74,7 +74,7 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
 
         try
         {
-            image = ToRaster(Jpeg2000Decoder.Decode(data));
+            image = ToRaster(data, reduce: 0);
             return image is not null;
         }
         catch (Exception e) when (IsUndecodable(e))
@@ -107,10 +107,26 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
     }
 
     /// <summary>
-    /// The decoded image as a facade raster, or null when its components cannot be presented as RGB
-    /// or grey (see the class remarks).
+    /// The facade raster straight from the wavelet's planes (no interleaved sample array, each sample written once),
+    /// or null when the image cannot be presented as RGB or grey (see the class remarks); decided from the header.
+    /// Equal to <see cref="ToRasterFromSamples"/> of <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int)"/>.
     /// </summary>
-    internal static RasterImage? ToRaster(Jpeg2000Image image)
+    internal static RasterImage? ToRaster(ReadOnlySpan<byte> data, int reduce)
+    {
+        if (Jpeg2000Decoder.PlanesForRaster(data, reduce, out var colour) is not { } planes) return null;
+
+        var pixels = Jpeg2000Decoder.RasterPixels(planes);
+        var icc = colour is { Method: 2, IccProfile: { } profile } ? profile : null;
+        return new RasterImage(
+            planes.Bounds.Width, planes.Bounds.Height, planes.Integers.Length, FormatFor(planes.BitDepth), pixels, icc);
+    }
+
+    /// <summary>
+    /// The decoded image as a facade raster, or null when its components cannot be presented as RGB
+    /// or grey (see the class remarks). This is the reference the direct path, <see cref="ToRaster(ReadOnlySpan{byte}, int)"/>,
+    /// is tested against: it converts the interleaved samples.
+    /// </summary>
+    internal static RasterImage? ToRasterFromSamples(Jpeg2000Image image)
     {
         if (!Presentable(image.Components, image.Colour)) return null;
 
@@ -142,7 +158,7 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
     }
 
     /// <summary>One component or three, and not sYCC: the images whose samples are already grey or RGB.</summary>
-    private static bool Presentable(int components, Jp2Colour? colour) =>
+    internal static bool Presentable(int components, Jp2Colour? colour) =>
         components is 1 or 3 && colour is not { EnumeratedColourSpace: Jp2EnumeratedColourSpace.Sycc };
 
     private static SampleFormat FormatFor(int bitDepth) => bitDepth <= 8 ? SampleFormat.UInt8 : SampleFormat.UInt16;
