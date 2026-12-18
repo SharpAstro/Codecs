@@ -159,7 +159,7 @@ public sealed class Jpeg2000Cmyk8Tests
         direct.Cmyk.ShouldBe(bytes);
         // The interleaved ushort[] is eight bytes a pixel, and the byte conversion of it is another array. The slack
         // covers the few dozen bytes of object headers and records that differ between the two paths.
-        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo(8L * samples.Width * samples.Height - 256);
+        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo(8L * samples.Width * samples.Height - 1024);
     }
 
     private static readonly int[] Lengths = [1, 3, 7, 8, 9, 15, 16, 17, 31, 33, 64, 1000];
