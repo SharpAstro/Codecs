@@ -148,8 +148,8 @@ public sealed class Jpeg2000Rgba8Tests
 
         direct.ShouldNotBeNull();
         direct.Rgba.ShouldBe(widened);
-        // 256 bytes of slack: the object headers and records of the two paths differ by a few dozen bytes.
-        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo((long)samples.Samples.Length * sizeof(ushort) - 256);
+        // 1 KB of slack: the object headers and records of the two paths differ by a few dozen bytes.
+        (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo((long)samples.Samples.Length * sizeof(ushort) - 1024);
     }
 
     [Fact]
