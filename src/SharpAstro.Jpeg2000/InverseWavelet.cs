@@ -50,12 +50,12 @@ internal static class InverseWavelet
         // Resolution 0 is the LL band verbatim — for a codestream with no
         // decomposition at all, this is the whole answer.
         var lowPass = tile.Resolutions[0].Bands[0];
-        if (resolutions == 1) return Copy(lowPass.Coefficients, lowPass.Bounds, free);
+        if (resolutions == 1) return Copy(lowPass.Coefficients, lowPass, free);
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
         var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
-        lowPass.Coefficients.AsSpan(0, checked((int)lowPass.Bounds.Area)).CopyTo(current);
+        CopyWindow(lowPass.Coefficients, lowPass, current);
         var currentBounds = lowPass.Bounds;
 
         var line = Math.Max(bounds.Width, bounds.Height) + 8;
@@ -89,12 +89,12 @@ internal static class InverseWavelet
     public static float[] ReconstructIrreversible(TileComponent tile, int resolutions, FreeList<float>? free = null)
     {
         var lowPass = tile.Resolutions[0].Bands[0];
-        if (resolutions == 1) return Copy(lowPass.Values, lowPass.Bounds, free);
+        if (resolutions == 1) return Copy(lowPass.Values, lowPass, free);
 
         var bounds = tile.Resolutions[resolutions - 1].Bounds;
         var (result, other) = Buffers(tile, resolutions, free);
         var current = FirstInput(result, other, resolutions);
-        lowPass.Values.AsSpan(0, checked((int)lowPass.Bounds.Area)).CopyTo(current);
+        CopyWindow(lowPass.Values, lowPass, current);
         var currentBounds = lowPass.Bounds;
 
         var extended = new float[Math.Max(bounds.Width, bounds.Height) + 2 * IrreversibleMargin];
@@ -138,12 +138,29 @@ internal static class InverseWavelet
     /// The LL band as the whole answer (no decomposition to undo): a copy, so the band can go back to the free list. A
     /// band's array may be longer than the band (a scratch's, of a size a little larger), so only its area is copied.
     /// </summary>
-    private static T[] Copy<T>(T[] band, Rect bounds, FreeList<T>? free) where T : unmanaged
+    private static T[] Copy<T>(T[] source, Subband band, FreeList<T>? free) where T : unmanaged
     {
-        var area = checked((int)bounds.Area);
+        var area = checked((int)band.Bounds.Area);
         var copy = free?.Rent(area, zeroed: false) ?? GC.AllocateUninitializedArray<T>(area);
-        band.AsSpan(0, area).CopyTo(copy);
+        CopyWindow(source, band, copy);
         return copy;
+    }
+
+    /// <summary>Copies a band's window (its <see cref="Subband.Offset"/> and <see cref="Subband.Stride"/>) into <paramref name="destination"/>, packed row-major over the band's bounds.</summary>
+    private static void CopyWindow<T>(T[] source, Subband band, T[] destination) where T : unmanaged
+    {
+        var width = band.Bounds.Width;
+        var height = band.Bounds.Height;
+        if (width == 0 || height == 0) return;
+
+        if (band.Stride == width)
+        {
+            source.AsSpan(band.Offset, width * height).CopyTo(destination);
+            return;
+        }
+
+        for (var y = 0; y < height; y++)
+            source.AsSpan(band.Offset + y * band.Stride, width).CopyTo(destination.AsSpan(y * width, width));
     }
 
     /// <summary>
@@ -175,7 +192,7 @@ internal static class InverseWavelet
         if (width == 0 || height == 0) return;
 
         var samples = destination.AsSpan(0, width * height);
-        Interleave(samples, bounds, lowPass, lowPassBounds, resolution, band => band.Coefficients);
+        Interleave(samples, bounds, lowPass, lowPassBounds, resolution, static band => band.Coefficients);
 
         // F.3.4 HOR_SR then F.3.5 VER_SR. The order is fixed by the spec and is
         // not a free choice: the 5/3 lifting steps do not commute across
@@ -203,7 +220,7 @@ internal static class InverseWavelet
         if (Level < 1)
         {
             // The reference: interleave the whole level, then filter each row in place.
-            Interleave(samples, bounds, lowPass, lowPassBounds, resolution, band => band.Values);
+            Interleave(samples, bounds, lowPass, lowPassBounds, resolution, static band => band.Values);
 
             for (var y = 0; y < height; y++)
                 Filter97(samples.Slice(y * width, width), bounds.X0, bounds.X1, extended);
@@ -241,31 +258,37 @@ internal static class InverseWavelet
             var v = absoluteRow >> 1;
             float[] low, high;
             Rect lowBounds, highBounds;
+            int lowBase, highBase;
             if ((absoluteRow & 1) == 0)
             {
+                // The level below is a plain buffer packed over its bounds: offset 0, stride its width.
                 low = lowPass; lowBounds = lowRowBounds;
+                lowBase = (v - lowBounds.Y0) * lowBounds.Width;
                 high = hl.Values; highBounds = hl.Bounds;
+                highBase = hl.Offset + (v - highBounds.Y0) * hl.Stride;
             }
             else
             {
                 low = lh.Values; lowBounds = lh.Bounds;
+                lowBase = lh.Offset + (v - lowBounds.Y0) * lh.Stride;
                 high = hh.Values; highBounds = hh.Bounds;
+                highBase = hh.Offset + (v - highBounds.Y0) * hh.Stride;
             }
 
             if (vector)
             {
                 FilterRowVector97(
                     samples.Slice(y * width, width), bounds.X0, bounds.X1,
-                    low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
-                    high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
+                    low, lowBase, lowBounds.X0,
+                    high, highBase, highBounds.X0,
                     extended);
             }
             else
             {
                 FilterRow97(
                     samples.Slice(y * width, width), bounds.X0, bounds.X1,
-                    low, (v - lowBounds.Y0) * lowBounds.Width, lowBounds.X0,
-                    high, (v - highBounds.Y0) * highBounds.Width, highBounds.X0,
+                    low, lowBase, lowBounds.X0,
+                    high, highBase, highBounds.X0,
                     extended);
             }
 
@@ -593,19 +616,20 @@ internal static class InverseWavelet
         Func<Subband, T[]> coefficients)
     {
         samples.Clear();
-        Scatter(samples, bounds, lowPass, lowPassBounds, xOdd: false, yOdd: false);
+        // The level below is a plain buffer packed over its bounds: offset 0, stride its width.
+        Scatter(samples, bounds, lowPass, 0, lowPassBounds.Width, lowPassBounds, xOdd: false, yOdd: false);
         foreach (var band in resolution.Bands)
         {
             switch (band.Kind)
             {
                 case BandKind.Hl:
-                    Scatter(samples, bounds, coefficients(band), band.Bounds, xOdd: true, yOdd: false);
+                    Scatter(samples, bounds, coefficients(band), band.Offset, band.Stride, band.Bounds, xOdd: true, yOdd: false);
                     break;
                 case BandKind.Lh:
-                    Scatter(samples, bounds, coefficients(band), band.Bounds, xOdd: false, yOdd: true);
+                    Scatter(samples, bounds, coefficients(band), band.Offset, band.Stride, band.Bounds, xOdd: false, yOdd: true);
                     break;
                 case BandKind.Hh:
-                    Scatter(samples, bounds, coefficients(band), band.Bounds, xOdd: true, yOdd: true);
+                    Scatter(samples, bounds, coefficients(band), band.Offset, band.Stride, band.Bounds, xOdd: true, yOdd: true);
                     break;
             }
         }
@@ -616,12 +640,12 @@ internal static class InverseWavelet
     /// orientation dictates.
     /// </summary>
     private static void Scatter<T>(
-        Span<T> destination, Rect destinationBounds, T[] source, Rect sourceBounds, bool xOdd, bool yOdd)
+        Span<T> destination, Rect destinationBounds, T[] source, int sourceOffset, int sourceStride, Rect sourceBounds,
+        bool xOdd, bool yOdd)
     {
         if (sourceBounds.IsEmpty) return;
 
         var width = destinationBounds.Width;
-        var sourceWidth = sourceBounds.Width;
 
         for (var v = sourceBounds.Y0; v < sourceBounds.Y1; v++)
         {
@@ -630,7 +654,7 @@ internal static class InverseWavelet
             var y = 2 * v + (yOdd ? 1 : 0) - destinationBounds.Y0;
             if ((uint)y >= (uint)destinationBounds.Height) continue;
 
-            var sourceRow = (v - sourceBounds.Y0) * sourceWidth;
+            var sourceRow = sourceOffset + (v - sourceBounds.Y0) * sourceStride;
             var destinationRow = y * width;
 
             for (var u = sourceBounds.X0; u < sourceBounds.X1; u++)

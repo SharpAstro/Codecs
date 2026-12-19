@@ -417,6 +417,8 @@ public static partial class Jpeg2000Decoder
                 var area = checked((int)band.Bounds.Area);
                 if (band.Irreversible) band.Values = arrays.Reals.Rent(area, zeroed: true);
                 else band.Coefficients = arrays.Integers.Rent(area, zeroed: true);
+                band.Offset = 0;
+                band.Stride = band.Bounds.Width;
             }
         }
     }
@@ -449,6 +451,8 @@ public static partial class Jpeg2000Decoder
                 arrays.Integers.Return(band.Coefficients);
                 band.Values = [];
                 band.Coefficients = [];
+                band.Offset = 0;
+                band.Stride = band.Bounds.Width;
             }
         }
     }
