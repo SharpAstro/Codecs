@@ -38,6 +38,8 @@
     <!-- The Internet Archive scan and its crop (Codecs #114), linked from the test fixtures so they are not duplicated. -->
     <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-large.jp2" Link="jpeg2000\ia-large.jp2" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-crop512.jp2" Link="jpeg2000\ia-crop512.jp2" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="jpeg2000-inputs\ia-*.jp2" Link="jpeg2000\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1.jp2" Link="jpeg2000\ia-819x1359.jp2" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
