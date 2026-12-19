@@ -18,6 +18,7 @@ The exit code is 0 only when the unmutated tests pass and every bug was applied,
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -34,7 +35,11 @@ TESTS = {
               'FullyQualifiedName~SceneText|FullyQualifiedName~SceneEffects|FullyQualifiedName~SceneRasterizer'),
 }
 TIMEOUT = 1200   # seconds for one build, and for one test run; a bug that makes a test hang counts as caught
+# A test that has not ended after this long is a hang: VSTest stops the test host and names the test, so a bug that
+# sends the code round a loop for ever costs this, not TIMEOUT. No test of any list comes near it.
+HANG = '3m'
 restored = set()  # the kinds whose test project is restored: once a run, not once a bug
+NEW_GROUP = {} if os.name == 'nt' else {'start_new_session': True}   # on POSIX the tree is the process group
 
 
 def workdir(kind):
@@ -42,12 +47,33 @@ def workdir(kind):
     return REPO_ROOT if repo is None else os.path.join(ROOT, repo)
 
 
+def kill_tree(p):
+    """Kills a command and every process it started (the test host, MSBuild's workers)."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def dotnet(kind, args):
-    """(exit code, output) of one dotnet command in the kind's repository, or None when it ran past TIMEOUT."""
+    """(exit code, output) of one dotnet command in the kind's repository, or None when it ran past TIMEOUT.
+
+    Past TIMEOUT the command's whole tree is killed, not dotnet alone: subprocess.run(timeout=) kills its child only
+    and then waits for the output pipe to close, which the test host (a grandchild) holds open. A bug that sent the
+    decoder round a loop for ever kept that host spinning a core, and this script waiting on it, for good (56 minutes
+    on a 4-core machine before the run was stopped by hand); on Linux the host was left spinning behind the next bug.
+    """
+    p = subprocess.Popen(['dotnet'] + args, cwd=workdir(kind), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, **NEW_GROUP)
     try:
-        p = subprocess.run(['dotnet'] + args, cwd=workdir(kind), capture_output=True, text=True, timeout=TIMEOUT)
-        return p.returncode, p.stdout + p.stderr
+        out, err = p.communicate(timeout=TIMEOUT)
+        return p.returncode, out + err
     except subprocess.TimeoutExpired:
+        kill_tree(p)
+        p.communicate()   # returns now: nothing is left holding the pipes
         return None
 
 
@@ -73,11 +99,16 @@ def run(kind, show=False):
     done = dotnet(kind, ['build', project, '-c', 'Release', '--no-restore', '-nodeReuse:false'])
     if done is None or done[0] != 0:
         return 'BUILD ERROR', 'timed out' if done is None else first_error(done[1]), 0
-    test = ['test', project, '-c', 'Release', '--no-build', '--filter', test_filter]
+    test = ['test', project, '-c', 'Release', '--no-build', '--filter', test_filter,
+            '--blame-hang-timeout', HANG, '--blame-hang-dump-type', 'none']
     done = dotnet(kind, test)
     if done is None:
         return 'CAUGHT (timeout)', '', 0
     out = done[1]
+    if 'The specified inactivity time of' in out:
+        # A test ran past HANG and VSTest stopped the host: the bug made it hang, which is caught.
+        running = re.search(r'The tests? running when the crash occurred:\s*\n((?:[ \t]*\S[^\n]*\n?)+)', out)
+        return 'CAUGHT (hang)', ' '.join(running.group(1).split())[:300] if running else '', 0
     m = re.search(r'(Failed|Passed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+), Skipped:\s+(\d+)', out)
     if m is None:
         # Built, but the test run printed no summary: the test host died, or the filter matched nothing.

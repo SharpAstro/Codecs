@@ -872,6 +872,7 @@ internal static class InverseWavelet
                 Filter(plane, q * stride, plane, q * stride + below.Width, y);
                 y = q;
                 q = SourceRow(y);
+                if (q != s && done[q]) throw RowReachedTwice(q);
             }
         }
 
@@ -916,6 +917,7 @@ internal static class InverseWavelet
                 done[y] = true;
                 y = q;
                 q = SourceRow(y);
+                if (q != s && done[q]) throw RowReachedTwice(q);
             }
 
             temporary.AsSpan(0, width).CopyTo(plane.AsSpan(y * stride, width));
@@ -928,6 +930,15 @@ internal static class InverseWavelet
             return (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
         }
     }
+
+    /// <summary>
+    /// What the two cycle walks (<see cref="RowsInPlace97"/>, <see cref="PermuteRowsToNatural{T}"/>) throw when a walk
+    /// comes to a row already moved before it is back where it started. The cycles of a permutation never meet, so the
+    /// row mapping is not one: a bug in it, never in the file, since it is worked out from the level's bounds alone.
+    /// Unchecked, the walk goes round the other cycle for ever, spinning a core (a mutation of the mapping did that).
+    /// </summary>
+    private static InvalidOperationException RowReachedTwice(int row) =>
+        new($"JPEG 2000: row {row} of a level was reached twice while moving the rows to natural order: the row mapping is not a permutation.");
 
     /// <summary>
     /// The column pass of one level, in place, over rows already in natural order (the row pass leaves them so): the same vertical pipeline
