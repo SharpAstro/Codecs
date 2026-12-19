@@ -148,7 +148,7 @@ public class PolygonRasterizerTests
     public void AWindowMaskGathersOnlyIntoItsWindowOfTheCallersArray()
     {
         const int pictureWidth = 100, left = 30, top = 20, width = 40, height = 30;
-        const float outside = 7f;
+        const float outside = -1f;
         var picture = new float[pictureWidth * 80];
         Array.Fill(picture, outside);
         for (var y = 0; y < height; y++) Array.Clear(picture, (top + y) * pictureWidth + left, width);
@@ -183,9 +183,11 @@ public class PolygonRasterizerTests
     [Fact]
     public void AWindowMaskNeverWritesOutsideItsWindowThroughMaxRowOrMaxPixel()
     {
+        // Below everything written (a mask only raises a pixel), so a write that leaks replaces it and shows.
+        const float Outside = -1f;
         const int pictureWidth = 20, left = 5, top = 4, width = 6, height = 5;
         var picture = new float[pictureWidth * 15];
-        Array.Fill(picture, 7f);
+        Array.Fill(picture, Outside);
         for (var y = 0; y < height; y++) Array.Clear(picture, (top + y) * pictureWidth + left, width);
         var window = new CoverageMask(picture, top * pictureWidth + left, pictureWidth, width, height);
 
@@ -206,7 +208,7 @@ public class PolygonRasterizerTests
             for (var x = 0; x < pictureWidth; x++)
             {
                 var inside = y >= top && y < top + height && x >= left && x < left + width;
-                if (!inside) Assert.Equal(7f, picture[y * pictureWidth + x]);
+                if (!inside) Assert.Equal(Outside, picture[y * pictureWidth + x]);
             }
         }
         Assert.Equal(1f, picture[(top + 2) * pictureWidth + left]);
