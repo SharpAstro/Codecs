@@ -14,6 +14,14 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.6
+
+**Raster: `PolygonRasterizer` takes how many heights of each pixel row it samples.** `new PolygonRasterizer(subSamples)`,
+at least 1; `new PolygonRasterizer()` is `DefaultSubSamples`, four, as before, so no pixel changes. It is for
+SharpAstro.Fonts' `SmoothRasterizer`, which lets its caller choose and is to become an adapter over this sweep: the two
+cover the same pixels on the same edges but for 4 in a million, which differ by one level, and this one is 1.5 times as
+fast on glyphs (SharpAstro/Fonts.Lib#53).
+
 ## 4.5
 
 **Jpeg: a YCbCr JPEG turns into RGBA sixteen pixels at a time.** No API change, and no pixel changes.
