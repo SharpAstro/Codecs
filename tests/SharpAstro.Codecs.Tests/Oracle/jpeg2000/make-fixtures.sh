@@ -114,6 +114,15 @@ FIXTURES=(
     "jp2-rgb-struct64|rgbstruct|64|64|"
     "jp2-gray-struct64|struct|64|64|"
 
+    # A non-zero image origin (opj_compress -d x,y): every resolution then has X0/Y0 that are not
+    # zero, odd and even, which is what moves the low/high split of each level and the Mallat offsets of the
+    # in-place reconstruction (Codecs #127). Every other fixture sits at origin 0.
+    "origin1x1-struct37|struct|37|23|-n 3 -d 1,1"
+    "origin1x0-struct33|struct|33|17|-n 2 -d 1,0"
+    "origin0x1-struct33|struct|33|17|-n 2 -d 0,1"
+    "rgb-origin3x5|rgbstruct|40|30|-n 3 -d 3,5"
+    "origin7x2-noise64|noise|64|48|-d 7,2"
+
     # Twelve bits, from a PGM whose maxval is 4095: the depth past 8 at which
     # the facade has to scale samples into its 16-bit format.
     "deep12-ramp64|ramp12|64|64|"
@@ -138,6 +147,12 @@ LOSSY=(
     "lossy97-odd37x23|struct|37|23|-I -n 3"
     "lossy97-rgb-struct64|rgbstruct|64|64|-I"
     "lossy97-rgb-nomct-struct64|rgbstruct|64|64|-I -mct 0"
+    # The same origins through the 9/7 filter (Codecs #127), gray and RGB with ICT.
+    "lossy97-origin1x1-struct37|struct|37|23|-I -n 3 -d 1,1"
+    "lossy97-origin1x0-struct33|struct|33|17|-I -n 2 -d 1,0"
+    "lossy97-origin0x1-struct33|struct|33|17|-I -n 2 -d 0,1"
+    "lossy97-rgb-origin3x5|rgbstruct|40|30|-I -n 3 -d 3,5"
+    "lossy97-origin7x2-noise64|noise|64|48|-I -d 7,2"
     # The shape of the two 9/7 images measured in real PDFs: RGB, ICT, several
     # layers.
     "lossy97-rgb-layers3|rgbstruct|64|64|-I -r 40,20,8 -b 16,16"
