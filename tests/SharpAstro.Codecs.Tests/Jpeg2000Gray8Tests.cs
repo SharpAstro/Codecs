@@ -124,17 +124,12 @@ public sealed class Jpeg2000Gray8Tests
     public void TheDirectPath_AllocatesLessThanDecode_ByAtLeastTheSamplesItSkips(string fixture)
     {
         var data = Read(fixture);
-        Jpeg2000Decoder.Decode(data);
-        Jpeg2000Decoder.DecodeGray8(data, 0);
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
         var samples = Jpeg2000Decoder.Decode(data);
         var bytes = AsBytes(samples);
-        var twoStep = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        before = GC.GetAllocatedBytesForCurrentThread();
         var direct = Jpeg2000Decoder.DecodeGray8(data, 0);
-        var oneStep = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var twoStep = AllocationReadings.Least(() => AsBytes(Jpeg2000Decoder.Decode(data)));
+        var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeGray8(data, 0));
 
         direct.ShouldNotBeNull();
         direct.Gray.ShouldBe(bytes);

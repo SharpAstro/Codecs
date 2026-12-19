@@ -122,17 +122,12 @@ public sealed class Jpeg2000Rgba8Tests
     {
         // The real 9/7 RGB scan crop: three float planes and an ICT, the case this path is for.
         var data = Read(Path.Combine("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2"));
-        Jpeg2000Decoder.Decode(data);
-        Jpeg2000Decoder.DecodeRgba8(data, 0);
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
         var samples = Jpeg2000Decoder.Decode(data);
         var widened = Widened(samples);
-        var twoStep = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        before = GC.GetAllocatedBytesForCurrentThread();
         var direct = Jpeg2000Decoder.DecodeRgba8(data, 0);
-        var oneStep = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var twoStep = AllocationReadings.Least(() => Widened(Jpeg2000Decoder.Decode(data)));
+        var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeRgba8(data, 0));
 
         direct.ShouldNotBeNull();
         direct.Rgba.ShouldBe(widened);
@@ -154,9 +149,7 @@ public sealed class Jpeg2000Rgba8Tests
             try
             {
                 Jpeg2000Decoder.Decode(data);
-                var before = GC.GetAllocatedBytesForCurrentThread();
-                Jpeg2000Decoder.Decode(data);
-                return GC.GetAllocatedBytesForCurrentThread() - before;
+                return AllocationReadings.Least(() => Jpeg2000Decoder.Decode(data));
             }
             finally { InverseWavelet.LevelOverride = null; }
         }
@@ -178,9 +171,7 @@ public sealed class Jpeg2000Rgba8Tests
             try
             {
                 Jpeg2000Decoder.Decode(data);
-                var before = GC.GetAllocatedBytesForCurrentThread();
-                Jpeg2000Decoder.Decode(data);
-                return GC.GetAllocatedBytesForCurrentThread() - before;
+                return AllocationReadings.Least(() => Jpeg2000Decoder.Decode(data));
             }
             finally { InverseWavelet.LevelOverride = null; }
         }
