@@ -18,6 +18,10 @@ namespace SharpAstro.Raster;
 public sealed class CoverageMask
 {
     private readonly float[] _coverage;
+    // Where row 0 starts in _coverage, and how far apart rows are: 0 and Width for a mask of its own, and a window onto
+    // a larger picture otherwise.
+    private readonly int _start;
+    private readonly int _stride;
     private int _dirtyTop = int.MaxValue;
     private int _dirtyBottom = int.MinValue;
     private int _dirtyLeft = int.MaxValue;
@@ -30,6 +34,37 @@ public sealed class CoverageMask
         Width = width;
         Height = height;
         _coverage = new float[checked(width * height)];
+        _stride = width;
+    }
+
+    /// <summary>
+    /// A mask that gathers into the caller's own array rather than one of its own: <paramref name="width"/> x
+    /// <paramref name="height"/> pixels whose row <c>y</c> starts at <c>coverage[start + y * stride]</c>, a window onto a
+    /// larger picture when the stride is wider than the mask. For a caller that reads the coverage itself instead of
+    /// compositing it (SharpAstro.Fonts' glyph and scene rasterizers), at no copy and no second picture. Nothing is
+    /// written outside the window: a fill clips to it as to any mask's edges.
+    /// <para>A pixel is only ever raised (see <see cref="MaxRow(int, int, ReadOnlySpan{float})"/>), so what the window
+    /// holds is the floor: clear it first to read the fill's own coverage.</para>
+    /// </summary>
+    public CoverageMask(float[] coverage, int start, int stride, int width, int height)
+    {
+        ArgumentNullException.ThrowIfNull(coverage);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfLessThan(stride, width);
+        // The last row's last pixel, in long so that a large picture cannot wrap the check round.
+        if (start + ((long)(height - 1) * stride) + width > coverage.Length)
+        {
+            throw new ArgumentException(
+                $"A {width} x {height} window from {start} with rows {stride} apart needs {start + ((long)(height - 1) * stride) + width} values; the array holds {coverage.Length}.",
+                nameof(coverage));
+        }
+        Width = width;
+        Height = height;
+        _coverage = coverage;
+        _start = start;
+        _stride = stride;
     }
 
     public int Width { get; }
@@ -37,7 +72,7 @@ public sealed class CoverageMask
 
     public bool IsEmpty => _dirtyTop > _dirtyBottom;
 
-    public ReadOnlySpan<float> Row(int y) => _coverage.AsSpan(y * Width, Width);
+    public ReadOnlySpan<float> Row(int y) => _coverage.AsSpan(_start + y * _stride, Width);
 
     /// <summary>
     /// Unions <paramref name="values"/> into row <paramref name="y"/>, keeping the larger per pixel.
@@ -61,7 +96,7 @@ public sealed class CoverageMask
         var to = Math.Min(values.Length, Width - x0);
         if (to <= 0) return;
 
-        var row = _coverage.AsSpan(y * Width + x0, to);
+        var row = _coverage.AsSpan(_start + y * _stride + x0, to);
         int first = -1, last = -1;
 
         for (var x = 0; x < to; x++)
@@ -82,7 +117,7 @@ public sealed class CoverageMask
     {
         if ((uint)x >= (uint)Width || (uint)y >= (uint)Height || value <= 0f) return;
 
-        var i = y * Width + x;
+        var i = _start + y * _stride + x;
         if (value > _coverage[i]) _coverage[i] = value;
 
         Touch(x, x, y);
@@ -125,7 +160,7 @@ public sealed class CoverageMask
         var clearLength = Math.Min(Width - 1, _dirtyRight) - clearFrom + 1;
         for (var y = Math.Max(0, _dirtyTop); y <= _dirtyBottom && y < Height; y++)
         {
-            _coverage.AsSpan(y * Width + clearFrom, clearLength).Clear();
+            _coverage.AsSpan(_start + y * _stride + clearFrom, clearLength).Clear();
         }
 
         _dirtyTop = int.MaxValue;

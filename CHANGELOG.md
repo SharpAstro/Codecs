@@ -14,14 +14,24 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.7
+
+**Raster: a `CoverageMask` can be a window onto the caller's own array.** `new CoverageMask(coverage, start, stride,
+width, height)` gathers into `coverage`, row `y` starting at `start + y * stride`, so a caller that reads coverage
+itself rather than compositing it fills its own picture, or a box of it, at no copy and no second picture. A fill clips to
+the window as to any mask's edges, and nothing outside it is written. A pixel is only ever raised, so the window is
+cleared first. Additive: a mask of its own is as before. It is for SharpAstro.Fonts' `SmoothRasterizer` over this sweep,
+whose scene entry point sets the coverage of a path's box on a canvas and touches nothing else.
+
 ## 4.6
 
 **Raster: `PolygonRasterizer` takes how many heights of each pixel row it samples.** `new PolygonRasterizer(subSamples)`,
 at least 1; `new PolygonRasterizer()` is `DefaultSubSamples`, four, as before, so no pixel changes, and the parameterless constructor is kept as its own member so a binary built against an
 earlier version still runs without a rebuild. It is for
 SharpAstro.Fonts' `SmoothRasterizer`, which lets its caller choose and is to become an adapter over this sweep: the two
-cover the same pixels on the same edges but for 4 in a million, which differ by one level, and this one is 1.5 times as
-fast on glyphs (SharpAstro/Fonts.Lib#53).
+cover the same pixels on the same edges but for 4 in a million, which differ by one level (SharpAstro/Fonts.Lib#53).
+The 1.5 times this note first gave for the speed on glyphs was an upper bound, this sweep reused on ready points
+against a fresh call of the other; the adapter's benchmark against the old code on the same work is the measure.
 
 ## 4.5
 
