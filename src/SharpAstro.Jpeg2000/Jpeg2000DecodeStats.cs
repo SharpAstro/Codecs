@@ -32,7 +32,7 @@ internal sealed class Jpeg2000DecodeStats
     public int Blocks;
     /// <summary>Bytes of band coefficient/value arrays (int or float), all components; 0 at Level 7, where the bands are windows into the planes.</summary>
     public long BandArrayBytes;
-    /// <summary>Bytes of the wavelet's result planes (one full-size int/float plane per component; below Level 7 the ping-pong partner is a quarter more).</summary>
+    /// <summary>Bytes of the wavelet's result planes (one full-size int/float plane per component; before 4.8 the ping-pong partner was a quarter more).</summary>
     public long WaveletBufferBytes;
     /// <summary>Bytes of the interleaved ushort output.</summary>
     public long OutputBytes;

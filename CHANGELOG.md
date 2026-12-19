@@ -16,35 +16,37 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 ## 4.8
 
-**JPEG 2000 reconstructs in place, and is slower at full size for it: about 165 ms against 106 ms at reduce 0 on the IA scan (+55%), in return for 21% less allocation, 4 large arrays instead of 40, and a scratch that keeps 29% less and peaks 35% lower.** No API change and no pixel changes (byte-identical to 4.7 on every fixture, `Jpeg2000InverseWaveletEquivalenceTests`). It is Codecs #127: a tile-component now has one plane, tier-1 writes each subband into its quadrant of it (a Mallat layout, the band is a window into the plane), and every level's wavelet filters where the samples stand, as OpenJPEG does: rows in place, columns in strips of 32 columns through a small temporary. The band arrays and the wavelet's spare buffer are gone. At reduce 1 and 2 and on crops the time is the same within spread; only reduce 0 is slower. Reduce 0 is the case where the plane's rows are 9.8 KB apart and a strip of 32 columns touches a cache line pair on each of 4076 rows and a new page on every one: the strip gather and write-back cost more than cut 6's whole-row column pass saved. Timed apart on the full image, the row pass in place is 25 ms of the inverse DWT, and the whole DWT is 80-85 ms in place against 53-57 ms before, so the strips are the entire gap.
+**JPEG 2000 reconstructs in place. At full size (reduce 0, the 2455x4076 IA scan) it is no longer 35-55% slower than 4.7 but is still about 14% slower on the median of the three runs per form (143 against 125 ms, the two forms' ranges overlap: 129-152 against 123-146), while the decode's own stage timers read level (106 against 108 ms); reduce 1 and 2 are equal or a little faster (37.6 against 40.0 ms, 14.4 against 14.9).** In return a 3-component 9/7 decode allocates about 16 bytes a pixel, not 21 (arrays of 85 KB or more: 4, not 40, no band arrays and no spare), and a `Jpeg2000Scratch` keeps about 12 bytes a pixel, not 17. No API change and no pixel changes (byte-identical to 4.7 on every fixture, `Jpeg2000InverseWaveletEquivalenceTests`). It is Codecs #127: a tile-component has one plane, tier-1 writes each subband into its quadrant of it (a Mallat layout, the band is a window into the plane), and every level's wavelet filters where the samples stand, as OpenJPEG does.
 
-Time, ms, median of 7 per run, then median of 3 alternating pairs of separate processes (`--jpeg2000-report --runs=7`, cut 6 is `--level=6`; SE1, 4 logical processors, outside load not measured, none put on deliberately):
+**How the 9/7 level runs.** The row pass filters each plane row from where it stands and writes it to its natural row (the plane holds the even rows, then the odd; the rows are moved by following the cycles of that permutation with one saved row, so no separate pass copies rows). The column pass then runs cut 3's vertical pipeline over whole rows in place. The first form of 4.8's cut 7 gathered strips of 32 columns, filtered them and wrote them back; it measured 172.6 ms at reduce 0 (+35% against cut 6), because each strip reads and writes two cache lines in each of 4076 rows. The 5/3 (lossless) path still uses those strips; it was not the subject of #127's measurements and has not been timed against cut 6.
 
-| image | reduce | 4.7 (cut 6) | 4.8 (cut 7) |
-|---|---|---|---|
-| crop 512x512 | 0 | 19.5 | 16.3 |
-| crop 256x256 | 1 | 2.7 | 2.8 |
-| crop 128x128 | 2 | 1.9 | 1.8 |
-| full 2455x4076 | 0 | 106.6 | 165.2 |
-| full 1228x2038 | 1 | 44.4 | 43.8 |
-| full 614x1019 | 2 | 15.1 | 15.4 |
+Time, ms, `--jpeg2000-report --runs=7`, three runs of each form (cut 6 is `--level=6`) in separate processes, interleaved, not strictly alternating; SE1, 4 logical processors, shared with other jobs, outside load not measured and none put on deliberately. "Ours" is the report's median column; "stages" the sum of the decode's own stage timers (the last run's), which the machine's load moves less:
 
-Memory, one decode (`--jpeg2000-report`): allocated 220.4 MB to 172.7 MB at reduce 0, 55.8 to 43.9 at reduce 1, 14.6 to 11.6 at reduce 2; arrays of 85 KB or more at reduce 0, 40 to 4; band arrays 114.5 MB to none. A 3-component 9/7 decode allocates about 16 bytes a pixel, not 21, and a scratch keeps about 12 a pixel, not 17.
+| image | reduce | 4.7 (cut 6), ours | 4.8 (cut 7), ours | 4.7 stages | 4.8 stages |
+|---|---|---|---|---|---|
+| full 2455x4076 | 0 | 123.2 / 125.3 / 146.4 | 129.4 / 143.3 / 151.8 | 102.5-109.3 | 99.2-124.5 |
+| full 1228x2038 | 1 | 39.4 / 40.0 / 42.7 | 37.5 / 37.6 / 39.4 | 39.4-41.4 | 36.1-40.0 |
+| full 614x1019 | 2 | 14.6 / 14.9 / 15.1 | 13.5 / 14.4 / 14.9 | 14.1-14.7 | 13.7-14.6 |
+| crop 128x128 | 2 | 1.7 / 1.7 / 1.8 | 1.8 / 1.8 / 1.8 | | |
 
-The IA scan's six images, 30 rounds at reduce 0 over a 300 MB live heap (`--jpeg2000-alloc-report --six=none|256|unlimited`, medians of 3 pairs; counts do not move with load, CPU and working set do):
+Memory, one decode (`--jpeg2000-report`): allocated 220.4 MB to 172.7 MB at reduce 0, 55.8 to 43.9 at reduce 1, 14.6 to 11.6 at reduce 2; band arrays 114.5 MB to none.
+
+The IA scan's six images, 30 rounds at reduce 0 over a 300 MB live heap (`--jpeg2000-alloc-report --six --level=N`, one run of each form, counts do not move with load, CPU and working set do):
 
 | scratch | | alloc MB/round | gen-2 / 30 | CPU ms/round | RetainedBytes MB | peak working set MB |
 |---|---|---|---|---|---|---|
-| none | 4.7 | 645.1 | 59 | 270 | 0 | 1113 |
-| none | 4.8 | 492.7 | 47 | 362 | 0 | 1196 |
-| 256 MB | 4.7 | 125.6 | 13 | 207 | 180.3 | 1401 |
-| 256 MB | 4.8 | 125.7 | 14 | 318 | 127.3 | 915 |
-| unlimited | 4.7 | 125.6 | 13 | 205 | 180.3 | 1401 |
-| unlimited | 4.8 | 125.7 | 14 | 317 | 127.3 | 915 |
+| none | 4.7 | 645.1 | 59 | 293 | 0 | 1124 |
+| none | 4.8 | 492.4 | 45 | 252 | 0 | 1317 |
+| 256 MB | 4.7 | 125.6 | 14 | 209 | 180.3 | 1124 |
+| 256 MB | 4.8 | 125.7 | 14 | 212 | 127.3 | 1317 |
+| unlimited | 4.7 | 125.6 | 14 | 209 | 180.3 | 1124 |
+| unlimited | 4.8 | 125.7 | 14 | 210 | 127.3 | 1317 |
 
-So without a scratch: 24% less allocated, 20% fewer gen-2 collections, 34% more CPU (the full-size decodes), peak working set about the same (+7%). With a scratch: allocation unchanged (the RGBA alone), the scratch keeps 53 MB less per round of six images, and the peak working set falls by 486 MB (35%), at 54% more CPU a round. Pick the scratch bound with that in mind: the same viewer pool of 6 uses 29% less memory.
+Without a scratch: 24% less allocated, 24% fewer gen-2 collections, 14% less CPU. With a scratch: allocation and CPU unchanged (the RGBA alone is 125 MB), the scratch keeps 53 MB less. The peak working set is the process's, set by the first (no scratch) configuration, and it was higher for 4.8 in this run (1317 against 1124 MB); do not read it as a gain.
 
-**Strip width is 32 columns.** On the full image, whole decode, three alternating pairs: 8 columns 196/194/191 ms, 16 174/162/166, 32 159/171/159, 64 174/170/162 (cut 6 in the same sittings 104-113). 8 is clearly worse; 16, 32 and 64 are inside the spread and 32 won by a hair. Gathering each strip row just before its pipeline step, instead of the whole strip first, was tried and did not help (16: 191 ms, 32: 161, 64: 175; cut 6 104), so the simple form stays. `roadmap/jpx.md` ("Reconstruct in place") has the tries and what is left to try. `tests/mutation/lists/jpeg2000-inplace.py` holds nine deliberate bugs in the in-place code.
+`roadmap/jpx.md` ("Reconstruct in place") has each try and its A/B. `tests/mutation/lists/jpeg2000-inplace.py` holds eleven deliberate bugs; three were run locally and caught (the 9/7 high half read at half of the level's width, read with the level's origin, and the previous form's), and the rest have not been run: they run in CI's `Mutation check` when the `mutation` label is on the PR. New fixtures at non-zero image origins (`opj_compress -d`: 5/3 exact against their sources in `Fixtures/jpeg2000`, 9/7 in `Fixtures/jpeg2000-lossy`) cover what every other fixture (origin 0) cannot: the level's `X0`/`Y0` in the row split, the permutation and the Mallat offsets.
+
+The benchmarks gained the four other Internet Archive scan images (`benchmarks/.../jpeg2000-inputs/`), `--level=N` on both reports and the six-image long form.
 
 ## 4.7
 
