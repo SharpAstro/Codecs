@@ -11,7 +11,8 @@ it; file edits are made in the repository the list is in. The repositories are e
 the Codecs source and a bug in the reader reaches its tests.
 
 Every bug is a rebuild and a test run, a minute or more each: the whole of a list is for CI
-(.github/workflows/mutation.yml, split into shards). On a working machine use --only for the few that matter.
+(.github/workflows/mutation.yml, split into shards). On a working machine use --only for the few that matter, given
+several times in ONE call: each call runs the unmutated tests first, so a call per bug pays for that every time.
 The exit code is 0 only when the unmutated tests pass and every bug was applied, built and caught.
 """
 import argparse
@@ -25,14 +26,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))      # the folder
 DEFAULT_FILTER = 'FullyQualifiedName~Svg|FullyQualifiedName~VectorScene'
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))     # the repository this script is in: where the 'codecs' tests run
 TESTS = {
-    # The 'codecs' tests run in the repository this script is in (a flight's folder is not named Codecs, and
-    # Fonts.Lib's lists run Codecs/tests/mutation/mutate.py), with the list's FILTER, or the SVG one.
-    'codecs': (None, ['dotnet', 'test', 'tests/SharpAstro.Codecs.Tests/SharpAstro.Codecs.Tests.csproj', '-c', 'Release',
-                      '--filter', DEFAULT_FILTER]),
-    'fonts': ('Fonts.Lib', ['dotnet', 'test', 'tests/SharpAstro.Fonts.Tests', '-c', 'Release',
-                            '--filter', 'FullyQualifiedName~SceneText|FullyQualifiedName~SceneEffects|FullyQualifiedName~SceneRasterizer']),
+    # (repository, test project, filter). The 'codecs' tests run in the repository this script is in (a flight's
+    # folder is not named Codecs, and Fonts.Lib's lists run Codecs/tests/mutation/mutate.py), with the list's FILTER,
+    # or the SVG one.
+    'codecs': (None, 'tests/SharpAstro.Codecs.Tests/SharpAstro.Codecs.Tests.csproj', DEFAULT_FILTER),
+    'fonts': ('Fonts.Lib', 'tests/SharpAstro.Fonts.Tests',
+              'FullyQualifiedName~SceneText|FullyQualifiedName~SceneEffects|FullyQualifiedName~SceneRasterizer'),
 }
-TIMEOUT = 1200   # seconds for one build and test run; a bug that makes a test hang counts as caught
+TIMEOUT = 1200   # seconds for one build, and for one test run; a bug that makes a test hang counts as caught
+restored = set()  # the kinds whose test project is restored: once a run, not once a bug
 
 
 def workdir(kind):
@@ -40,30 +42,55 @@ def workdir(kind):
     return REPO_ROOT if repo is None else os.path.join(ROOT, repo)
 
 
-def run(kind, show=False):
-    """(verdict, detail, skipped) of one test run. With `show`, failing tests' messages are printed."""
-    repo, command = TESTS[kind]
+def dotnet(kind, args):
+    """(exit code, output) of one dotnet command in the kind's repository, or None when it ran past TIMEOUT."""
     try:
-        p = subprocess.run(command, cwd=workdir(kind), capture_output=True, text=True, timeout=TIMEOUT)
-        out = p.stdout + p.stderr
+        p = subprocess.run(['dotnet'] + args, cwd=workdir(kind), capture_output=True, text=True, timeout=TIMEOUT)
+        return p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired:
+        return None
+
+
+def first_error(out):
+    errors = re.findall(r'error [A-Z]+\d+: [^\[]+', out)
+    return errors[0][:200] if errors else out[-400:]
+
+
+def run(kind, show=False):
+    """(verdict, detail, skipped) of one build and test run. With `show`, failing tests' messages are printed.
+
+    The build and the tests are two commands. As one `dotnet test`, MSBuild's worker processes (15 of them, about
+    0.8 GB, measured on a 4-core machine) stayed alive through the whole test run, beside a test host that takes 1 to
+    4 GB on the JPEG 2000 tests; built with -nodeReuse:false they exit with the build. The restore is done once a run,
+    not once a bug: it was half of a build that had nothing to compile (19 s of 38).
+    """
+    project, test_filter = TESTS[kind][1:]
+    if kind not in restored:
+        done = dotnet(kind, ['restore', project, '-p:Configuration=Release'])
+        if done is None or done[0] != 0:
+            return 'BUILD ERROR', 'restore: ' + ('timed out' if done is None else first_error(done[1])), 0
+        restored.add(kind)
+    done = dotnet(kind, ['build', project, '-c', 'Release', '--no-restore', '-nodeReuse:false'])
+    if done is None or done[0] != 0:
+        return 'BUILD ERROR', 'timed out' if done is None else first_error(done[1]), 0
+    test = ['test', project, '-c', 'Release', '--no-build', '--filter', test_filter]
+    done = dotnet(kind, test)
+    if done is None:
         return 'CAUGHT (timeout)', '', 0
+    out = done[1]
     m = re.search(r'(Failed|Passed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+), Skipped:\s+(\d+)', out)
     if m is None:
-        errors = re.findall(r'error [A-Z]+\d+: [^\[]+', out)
-        return 'BUILD ERROR', (errors[0][:200] if errors else out[-400:]), 0
+        # Built, but the test run printed no summary: the test host died, or the filter matched nothing.
+        return 'NO TEST RESULT', out[-400:], 0
     if int(m.group(2)) > 0:
         if show:
             # What failed and why, as the test runner printed it (the lines from each [FAIL] to the next result).
             # Again, with the logger that prints each failing test's message (its summary line is another, so
-            # the verdict comes from the first run).
-            try:
-                again = subprocess.run(command + ['--logger', 'console;verbosity=normal'], cwd=workdir(kind),
-                                       capture_output=True, text=True, timeout=TIMEOUT)
-                text = again.stdout + again.stderr
+            # the verdict comes from the first run). Built already: this is the tests alone.
+            again = dotnet(kind, test + ['--logger', 'console;verbosity=normal'])
+            if again is not None:
+                text = again[1]
                 print(text[max(0, text.find('  Failed ') - 200):][:20000], flush=True)
-            except subprocess.TimeoutExpired:
-                pass
         failed = sorted(set(re.findall(r'\]\s+SharpAstro\.[\w.]+\.(\w+\.\w+)[^\n]*\[FAIL\]', out)))
         return 'CAUGHT by %s' % m.group(2), ', '.join(failed)[:300], int(m.group(4))
     return 'MISSED', '%s passed' % m.group(3), int(m.group(4))
@@ -85,7 +112,7 @@ def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(listed))))   # <repo>/tests/mutation/lists/x.py
     scope = {}
     exec(compile(open(listed, encoding='utf-8').read(), listed, 'exec'), scope)
-    TESTS['codecs'][1][TESTS['codecs'][1].index('--filter') + 1] = scope.get('FILTER', DEFAULT_FILTER)
+    TESTS['codecs'] = TESTS['codecs'][:2] + (scope.get('FILTER', DEFAULT_FILTER),)
     index, count = (int(x) for x in args.shard.split('/'))
     bugs = [b for i, b in enumerate(scope['M']) if i % count == index]
     if args.only:

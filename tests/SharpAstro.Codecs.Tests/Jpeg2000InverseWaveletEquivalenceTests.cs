@@ -124,15 +124,8 @@ public class Jpeg2000InverseWaveletEquivalenceTests
         }
     }
 
-    public static TheoryData<string> Fixtures()
-    {
-        var data = new TheoryData<string>();
-        var directory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-lossy");
-        foreach (var path in Directory.GetFiles(directory, "*.j2k").Concat(Directory.GetFiles(directory, "*.jp2")).OrderBy(p => p))
-            data.Add(Path.GetFileName(path));
-
-        return data;
-    }
+    public static TheoryData<string> Fixtures() =>
+        new(Jpeg2000FixtureFiles.In("jpeg2000-lossy").Where(file => Path.GetExtension(file.Name) is ".j2k" or ".jp2").Select(file => file.Name));
 
     /// <summary>
     /// Whole decodes of every lossy fixture (9/7 and the 5/3 ones, which must not care), the Internet
@@ -243,21 +236,7 @@ public class Jpeg2000InverseWaveletEquivalenceTests
         }
     }
 
-    public static TheoryData<string> AllFixtures()
-    {
-        var data = new TheoryData<string>();
-        foreach (var folder in new[] { "jpeg2000", "jpeg2000-lossy", "jpeg2000-raw" })
-        {
-            foreach (var path in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", folder)).OrderBy(p => p, StringComparer.Ordinal))
-            {
-                if (Path.GetExtension(path) is ".j2k" or ".jp2" or ".jpx") data.Add(Folder(folder, path));
-            }
-        }
-
-        return data;
-
-        static string Folder(string folder, string path) => Path.Combine(folder, Path.GetFileName(path));
-    }
+    public static TheoryData<string> AllFixtures() => new(Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw"));
 
     private static T? AtLevel<T>(int level, Func<T?> decode)
     {
