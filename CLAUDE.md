@@ -770,7 +770,7 @@ allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things t
   been the wrong first cut.
 - **No fused multiply-add anywhere in the 9/7 forms**, by design: `x - c * (a + b)` is a multiply and a subtract in the scalar reference
   and in every vector form, so each sample's float is the same bit pattern. A "faster" FMA kernel is a different decode.
-- **`InverseWavelet.Level` selects the form** (0 = the original path, 1-5 = each cut added). It is only ever set by the tests
+- **`InverseWavelet.Level` selects the form** (0 = the original path, 1-5 = each cut added, 6 = band arrays with a pooled spare and the cut-3 pipeline, 7 = in place, the production form since 4.8). It is only ever set by the tests
   (`LevelOverride`, per thread); production always runs the newest. Add a form by adding a level and a test that decodes every lossy
   fixture, the IA crop included, at reduce 0-2 through both.
 - **What is left is first touch, not arithmetic**: at full size the convert is 30% of the decode because it page-faults a fresh 57 MB
@@ -783,8 +783,8 @@ allocation is unchanged (315.9 MB per full decode, 314.5 MB of it LOH). Things t
   conversion alone timed ~3 ms of saving; decoding the IA scan's six images 30 rounds over a 300 MB live heap, allocation fell 43%
   (1,134 to 645 MB a round), gen-2 collections 88 to 49, CPU a round about 500 to 290 ms. **Measure a decode change by bytes
   allocated and collections over many decodes with a live heap**, not by one decode's time; counts do not move with machine load.
-  What a 3-component 9/7 decode still allocates is ~21 bytes a pixel: three result planes, one component's bands, the spare, the RGBA.
-  **4.2's `Jpeg2000Scratch` keeps all but the RGBA across a caller's decodes** (the same lists, owned by the caller, one per thread):
+  What a 3-component 9/7 decode allocates is ~16 bytes a pixel since 4.8 (it was ~21 to 4.7): three result planes (each a Mallat plane the bands are windows into, reconstructed in place) and the RGBA; no band arrays and no spare. **4.8's in-place form is slower at reduce 0 (about 165 against 106 ms on the IA scan) and equal at reduce 1-2**; the cost is the strided strip column pass (see `roadmap/jpx.md`, "Reconstruct in place").
+  **4.2's `Jpeg2000Scratch` keeps all but the RGBA across a caller's decodes** (about 12 bytes a pixel since 4.8, 17 before; the same lists, owned by the caller, one per thread):
   the result planes are rented from them too, given back once written out, and the lists are trimmed to the scratch's limit (oldest
   first) when a decode ends, never during it. An array serves a request up to a quarter shorter than itself, so **every reader of a band
   or plane takes the image's count (its bounds' area), never `.Length`**: a loop to `.Length` would read past the image into another
