@@ -351,8 +351,9 @@ public static partial class Jpeg2000Decoder
                 // every decoded band a window into its Mallat quadrant, and the wavelet reconstructs inside it.
                 var layout = MallatLayout.Build(tile, tile.DecodedResolutions);
                 var area = checked(layout.Width * layout.Height);
-                if (tile.Irreversible) realPlane = arrays!.Reals.Rent(area, zeroed: true);
-                else integerPlane = arrays!.Integers.Rent(area, zeroed: true);
+                var free = arrays ?? throw new InvalidOperationException("JPEG 2000: the in-place reconstruction needs the decode's free lists.");
+                if (tile.Irreversible) realPlane = free.Reals.Rent(area, zeroed: true);
+                else integerPlane = free.Integers.Rent(area, zeroed: true);
                 for (var r = 0; r < tile.DecodedResolutions; r++)
                 {
                     var bands = tile.Resolutions[r].Bands;

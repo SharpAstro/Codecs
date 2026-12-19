@@ -198,8 +198,8 @@ public sealed class Jpeg2000Rgba8Tests
         }
 
         // Cut 6 holds one component's band arrays (a plane's worth) and the spare (the level below, a quarter) at
-        // once; cut 7 holds neither. 4 KB of slack for the small records that differ (the strip temporary is pooled, not allocated).
-        (Allocated(6) - Allocated(7)).ShouldBeGreaterThanOrEqualTo(planeBytes + planeBytes / 4 - 4096);
+        // once; cut 7 holds neither. 32 KB of slack for the small records that differ (cut 7's one-row temporary and row flags per tile-component).
+        (Allocated(6) - Allocated(7)).ShouldBeGreaterThanOrEqualTo(planeBytes + planeBytes / 4 - 32768);
     }
 
     private static bool TakesRgba8(Jpeg2000Image image) =>

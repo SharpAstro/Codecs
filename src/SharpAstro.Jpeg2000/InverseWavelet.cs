@@ -319,29 +319,33 @@ internal static class InverseWavelet
     /// within a window of about six rows, and the plane is swept once. Every sample sees the same
     /// operations, with the same operands, as in <see cref="FilterColumns97"/>.
     /// </summary>
-    private static void VerticalStep97(Span<float> samples, int width, int height, int y0, int t)
+    private static void VerticalStep97(Span<float> samples, int width, int height, int y0, int t) =>
+        VerticalStep97(samples, width, width, height, y0, t);
+
+    /// <summary><see cref="VerticalStep97(Span{float}, int, int, int, int)"/> over rows <paramref name="stride"/> floats apart, of which the first <paramref name="width"/> are the level's.</summary>
+    private static void VerticalStep97(Span<float> samples, int width, int stride, int height, int y0, int t)
     {
         if (t < height)
         {
-            var row = samples.Slice(t * width, width);
+            var row = samples.Slice(t * stride, width);
             var scale = ((y0 + t) & 1) == 0 ? K : InverseK;
             ScaleInPlace(row, scale);
         }
 
         // y0 + j even is a row of the low-pass kind (steps D and B), odd of the high-pass (G and A).
-        TryLiftRow97(samples, width, height, t - 1, y0, 0, Delta);
-        TryLiftRow97(samples, width, height, t - 2, y0, 1, Gamma);
-        TryLiftRow97(samples, width, height, t - 3, y0, 0, Beta);
-        TryLiftRow97(samples, width, height, t - 4, y0, 1, Alpha);
+        TryLiftRow97(samples, width, stride, height, t - 1, y0, 0, Delta);
+        TryLiftRow97(samples, width, stride, height, t - 2, y0, 1, Gamma);
+        TryLiftRow97(samples, width, stride, height, t - 3, y0, 0, Beta);
+        TryLiftRow97(samples, width, stride, height, t - 4, y0, 1, Alpha);
     }
 
-    private static void TryLiftRow97(Span<float> samples, int width, int height, int j, int y0, int parity, float c)
+    private static void TryLiftRow97(Span<float> samples, int width, int stride, int height, int j, int y0, int parity, float c)
     {
         if ((uint)j >= (uint)height || ((y0 + j) & 1) != parity) return;
 
-        var row = samples.Slice(j * width, width);
-        var above = samples.Slice(MirrorRow(j - 1, height) * width, width);
-        var below = samples.Slice(MirrorRow(j + 1, height) * width, width);
+        var row = samples.Slice(j * stride, width);
+        var above = samples.Slice(MirrorRow(j - 1, height) * stride, width);
+        var below = samples.Slice(MirrorRow(j + 1, height) * stride, width);
         LiftRowFrom97(row, above, below, c);
     }
 
@@ -813,21 +817,15 @@ internal static class InverseWavelet
         var top = tile.Resolutions[resolutions - 1].Bounds;
         var stride = top.Width;
         var extended = new float[top.Width + 2 * IrreversibleMargin];
-        var strip = System.Buffers.ArrayPool<float>.Shared.Rent(checked(top.Height * StripWidth));
-        try
+        var rowTemporary = new float[top.Width];
+        var done = new bool[top.Height];
+        for (var r = 1; r < resolutions; r++)
         {
-            for (var r = 1; r < resolutions; r++)
-            {
-                var bounds = tile.Resolutions[r].Bounds;
-                if (bounds.Width == 0 || bounds.Height == 0) continue;
+            var bounds = tile.Resolutions[r].Bounds;
+            if (bounds.Width == 0 || bounds.Height == 0) continue;
 
-                RowsInPlace97(plane, stride, bounds, tile.Resolutions[r - 1].Bounds, extended);
-                ColumnsInPlace97(plane, stride, bounds, tile.Resolutions[r - 1].Bounds, strip);
-            }
-        }
-        finally
-        {
-            System.Buffers.ArrayPool<float>.Shared.Return(strip);
+            RowsInPlace97(plane, stride, bounds, tile.Resolutions[r - 1].Bounds, extended, rowTemporary, done);
+            ColumnsInPlace97(plane, stride, bounds);
         }
     }
 
@@ -837,28 +835,107 @@ internal static class InverseWavelet
     /// way the low half starts the row and the high half starts after the level underneath's width, so every row is
     /// the same call. The filter reads every sample of the row into its scratch before it writes any back
     /// (<see cref="FilterRowVector97"/>: the scaling and the extension, then the lifting, then the zip out), which is
-    /// the only reason writing the result over its own source is safe. The rows stay in this (Mallat) order.
+    /// the only reason writing the result over its own source is safe. The rows leave in natural order (see the body).
     /// </summary>
-    private static void RowsInPlace97(float[] plane, int stride, Rect bounds, Rect below, float[] extended)
+    private static void RowsInPlace97(float[] plane, int stride, Rect bounds, Rect below, float[] extended, float[] temporary, bool[] done)
     {
-        for (var p = 0; p < bounds.Height; p++)
+        // The rows also move from Mallat order to natural order as they are filtered: natural row y is the filter of
+        // plane row p(y), written to row y. Following the cycles of p, a row's old content is read (into the filter's
+        // scratch) before anything is written over it, and the one row a cycle has to save first goes to the temporary,
+        // so there is no separate pass that copies rows.
+        var height = bounds.Height;
+        var lowRows = below.Height;
+        var highY0 = bounds.Y0 >> 1;
+        Array.Clear(done, 0, height);
+        for (var s = 0; s < height; s++)
         {
-            var start = p * stride;
+            if (done[s]) continue;
+            var q = SourceRow(s);
+            if (q == s)
+            {
+                done[s] = true;
+                Filter(plane, s * stride, plane, s * stride + below.Width, s);
+                continue;
+            }
+
+            Array.Copy(plane, s * stride, temporary, 0, bounds.Width);
+            var y = s;
+            while (true)
+            {
+                done[y] = true;
+                if (q == s)
+                {
+                    Filter(temporary, 0, temporary, below.Width, y);
+                    break;
+                }
+
+                Filter(plane, q * stride, plane, q * stride + below.Width, y);
+                y = q;
+                q = SourceRow(y);
+            }
+        }
+
+        void Filter(float[] low, int lowBase, float[] high, int highBase, int natural) =>
             FilterRowVector97(
-                plane.AsSpan(start, bounds.Width), bounds.X0, bounds.X1,
-                plane, start, below.X0,
-                plane, start + below.Width, bounds.X0 >> 1,
+                plane.AsSpan(natural * stride, bounds.Width), bounds.X0, bounds.X1,
+                low, lowBase, below.X0,
+                high, highBase, bounds.X0 >> 1,
                 extended);
+
+        int SourceRow(int natural)
+        {
+            var a = bounds.Y0 + natural;
+            return (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
         }
     }
 
     /// <summary>
-    /// The column pass of one level, in place, over strips of <see cref="StripWidth"/> columns: the strip's rows are
-    /// gathered into natural order (absolute row <c>a</c> even is plane row <c>a/2 - below.Y0</c>, odd is
-    /// <c>below.Height + a/2 - floor(Y0/2)</c>), run through <see cref="VerticalStep97"/> (the same pipeline as cut 3,
-    /// so every sample gets the same operations with the same operands) and written back to plane rows 0 onward.
+    /// Moves the level's rows from Mallat order (the even rows, then the odd) to natural order, in place, by following
+    /// the cycles of the permutation with one row of temporary. Natural row <c>y</c> (absolute <c>a = Y0 + y</c>) sits
+    /// at plane row <c>a/2 - below.Y0</c> when <c>a</c> is even and <c>below.Height + a/2 - floor(Y0/2)</c> when odd.
+    /// A row is copied once, sequentially; this is what lets the column pass run over whole rows with no gather.
     /// </summary>
-    private static void ColumnsInPlace97(float[] plane, int stride, Rect bounds, Rect below, float[] strip)
+    private static void PermuteRowsToNatural<T>(T[] plane, int stride, Rect bounds, Rect below, T[] temporary, bool[] done)
+    {
+        var height = bounds.Height;
+        var lowRows = below.Height;
+        var highY0 = bounds.Y0 >> 1;
+        var width = bounds.Width;
+        Array.Clear(done, 0, height);
+        for (var s = 0; s < height; s++)
+        {
+            if (done[s]) continue;
+            var y = s;
+            var q = SourceRow(y);
+            if (q == s) { done[s] = true; continue; }
+
+            plane.AsSpan(s * stride, width).CopyTo(temporary);
+            while (q != s)
+            {
+                plane.AsSpan(q * stride, width).CopyTo(plane.AsSpan(y * stride, width));
+                done[y] = true;
+                y = q;
+                q = SourceRow(y);
+            }
+
+            temporary.AsSpan(0, width).CopyTo(plane.AsSpan(y * stride, width));
+            done[y] = true;
+        }
+
+        int SourceRow(int natural)
+        {
+            var a = bounds.Y0 + natural;
+            return (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
+        }
+    }
+
+    /// <summary>
+    /// The column pass of one level, in place, over rows already in natural order (the row pass leaves them so): the same vertical pipeline
+    /// as cut 3 (<see cref="VerticalStep97(Span{float}, int, int, int, int, int)"/>) runs over whole rows, so every
+    /// sample gets the same operations with the same operands as in cut 6. (The strips of 32 columns gathered into a
+    /// temporary that cut 7 first used were 35-55% slower at full size: a strided read and write of every row, per strip.)
+    /// </summary>
+    private static void ColumnsInPlace97(float[] plane, int stride, Rect bounds)
     {
         var height = bounds.Height;
         if (height <= 1)
@@ -867,24 +944,8 @@ internal static class InverseWavelet
             return;
         }
 
-        var lowRows = below.Height;
-        var highY0 = bounds.Y0 >> 1;
-        for (var c = 0; c < bounds.Width; c += StripWidth)
-        {
-            var width = Math.Min(StripWidth, bounds.Width - c);
-            var rows = strip.AsSpan(0, height * width);
-            for (var y = 0; y < height; y++)
-            {
-                var a = bounds.Y0 + y;
-                var p = (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
-                plane.AsSpan(p * stride + c, width).CopyTo(rows.Slice(y * width, width));
-            }
-
-            for (var t = 0; t < height + 4; t++) VerticalStep97(rows, width, height, bounds.Y0, t);
-
-            for (var y = 0; y < height; y++)
-                rows.Slice(y * width, width).CopyTo(plane.AsSpan(y * stride + c, width));
-        }
+        var samples = plane.AsSpan(0, (height - 1) * stride + bounds.Width);
+        for (var t = 0; t < height + 4; t++) VerticalStep97(samples, bounds.Width, stride, height, bounds.Y0, t);
     }
 
     /// <summary><see cref="ReconstructInPlaceIrreversible"/> for a 5/3 tile-component, in integers.</summary>
@@ -1234,7 +1295,8 @@ internal static class InverseWavelet
     internal static float[] VerticalStrips97ForTests(float[] natural, int width, int height, int y0)
     {
         var (plane, bounds, below) = ToMallatRows(natural, width, height, y0);
-        ColumnsInPlace97(plane, width, bounds, below, new float[Math.Max(1, height * StripWidth)]);
+        PermuteRowsToNatural(plane, width, bounds, below, new float[width], new bool[height]);
+        ColumnsInPlace97(plane, width, bounds);
         return plane;
     }
 

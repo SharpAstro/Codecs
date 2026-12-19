@@ -29,7 +29,7 @@ M = [
  ('5/3 row: an odd sample is read with the low half\'s origin', W, 'codecs',
   'row[lowCount + (m >> 1) - highU0]', 'row[lowCount + (m >> 1) - lowU0]'),
  ('9/7 plane is rented unzeroed (tier-1 writes only the non-zero coefficients)', D, 'codecs',
-  'realPlane = arrays!.Reals.Rent(area, zeroed: true);', 'realPlane = arrays!.Reals.Rent(area, zeroed: false);'),
+  'realPlane = free.Reals.Rent(area, zeroed: true);', 'realPlane = free.Reals.Rent(area, zeroed: false);'),
  ('5/3 plane is rented unzeroed', D, 'codecs',
-  'integerPlane = arrays!.Integers.Rent(area, zeroed: true);', 'integerPlane = arrays!.Integers.Rent(area, zeroed: false);'),
+  'integerPlane = free.Integers.Rent(area, zeroed: true);', 'integerPlane = free.Integers.Rent(area, zeroed: false);'),
 ]
