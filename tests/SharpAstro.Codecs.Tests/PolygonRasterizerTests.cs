@@ -138,6 +138,54 @@ public class PolygonRasterizerTests
         Assert.Equal(0.25f, mask.Row(10)[50], 5);
     }
 
+    /// <summary>
+    /// A mask can be a window onto the caller's array: a fill gathers into it as into a mask of its own, clipped to the
+    /// window's edges, and every value outside the window stays as it was, through the fill and the flush that clears it.
+    /// The shape runs past every edge of the window, so the clipping is exercised on all four.
+    /// </summary>
+    [Fact]
+    public void AWindowMaskGathersOnlyIntoItsWindowOfTheCallersArray()
+    {
+        const int pictureWidth = 100, left = 30, top = 20, width = 40, height = 30;
+        const float outside = 7f;
+        var picture = new float[pictureWidth * 80];
+        Array.Fill(picture, outside);
+        for (var y = 0; y < height; y++) Array.Clear(picture, (top + y) * pictureWidth + left, width);
+
+        // In the window's own coordinates: a triangle whose corners are all outside it, and a hole wound the other way.
+        float[] shape = [-10.3f, -5.6f, 55.2f, 12.7f, 8.4f, 41.9f, 15.5f, 10.5f, 20.5f, 20.5f, 25.5f, 10.5f];
+        int[] starts = [0, 3];
+        var own = new CoverageMask(width, height);
+        new PolygonRasterizer().FillInto(own, shape, starts, evenOdd: false);
+        var window = new CoverageMask(picture, start: top * pictureWidth + left, stride: pictureWidth, width, height);
+        new PolygonRasterizer().FillInto(window, shape, starts, evenOdd: false);
+
+        for (var y = 0; y < height; y++)
+        {
+            Assert.Equal(own.Row(y).ToArray(), window.Row(y).ToArray());
+            Assert.Equal(own.Row(y).ToArray(), picture.AsSpan((top + y) * pictureWidth + left, width).ToArray());
+        }
+        Assert.True(own.Row(height / 2).ToArray().Any(c => c > 0.99f), "premise: the shape covers part of the window");
+        Assert.Equal(picture.Length - width * height, CountOutside(picture));
+
+        window.FlushTo(new RgbaImage(width, height), Black);
+        for (var y = 0; y < height; y++) Assert.All(window.Row(y).ToArray(), c => Assert.Equal(0f, c));
+        Assert.Equal(picture.Length - width * height, CountOutside(picture));
+
+        static int CountOutside(float[] values) => values.Count(v => v == outside);
+    }
+
+    [Fact]
+    public void AWindowThatDoesNotFitItsArrayIsRefused()
+    {
+        var picture = new float[100 * 80];
+        Assert.Throws<ArgumentException>(() => new CoverageMask(picture, start: 79 * 100 + 70, stride: 100, width: 31, height: 1));
+        Assert.Throws<ArgumentException>(() => new CoverageMask(picture, start: 0, stride: 100, width: 100, height: 81));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CoverageMask(picture, start: 0, stride: 99, width: 100, height: 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CoverageMask(picture, start: -1, stride: 100, width: 10, height: 2));
+        _ = new CoverageMask(picture, start: 79 * 100 + 70, stride: 100, width: 30, height: 1);
+    }
+
     [Fact]
     public void ACountBelowOneIsRefused() => Assert.Throws<ArgumentOutOfRangeException>(() => new PolygonRasterizer(0));
 
