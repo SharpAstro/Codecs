@@ -77,7 +77,7 @@ public sealed class CoverageMask
 
     public ReadOnlySpan<float> Row(int y)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)y, (uint)Height);
+        if ((uint)y >= (uint)Height) throw new ArgumentOutOfRangeException(nameof(y), y, $"Row {y} is outside 0..{Height - 1}.");
         return _coverage.AsSpan(_start + y * _stride, Width);
     }
 
