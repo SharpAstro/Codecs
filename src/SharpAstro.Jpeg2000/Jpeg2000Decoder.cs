@@ -310,6 +310,8 @@ public static partial class Jpeg2000Decoder
         // DecodeArrays), so they are allocated once per decode, not once per component. With a scratch the lists are
         // its own and come in holding the last decodes' arrays, the planes included.
         var arrays = InverseWavelet.Level >= 6 ? kept ?? new DecodeArrays() : null;
+        // Cut 7 (Codecs #127): no band arrays and no spare at all; see the plane per component below.
+        var inPlace = InverseWavelet.Level >= 7;
 
         var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
         if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
@@ -341,7 +343,30 @@ public static partial class Jpeg2000Decoder
         for (var c = 0; c < components.Length; c++)
         {
             var tile = components[c];
-            if (arrays is not null) TakeBandArrays(tile, arrays);
+            float[]? realPlane = null;
+            int[]? integerPlane = null;
+            if (inPlace)
+            {
+                // Cut 7: one zeroed plane at the decoded resolution (tier-1 writes only the non-zero coefficients),
+                // every decoded band a window into its Mallat quadrant, and the wavelet reconstructs inside it.
+                var layout = MallatLayout.Build(tile, tile.DecodedResolutions);
+                var area = checked(layout.Width * layout.Height);
+                if (tile.Irreversible) realPlane = arrays!.Reals.Rent(area, zeroed: true);
+                else integerPlane = arrays!.Integers.Rent(area, zeroed: true);
+                for (var r = 0; r < tile.DecodedResolutions; r++)
+                {
+                    var bands = tile.Resolutions[r].Bands;
+                    for (var b = 0; b < bands.Length; b++)
+                    {
+                        var band = bands[b];
+                        if (band.Irreversible) band.Values = realPlane ?? throw new InvalidOperationException("JPEG 2000: an irreversible band in a reversible tile-component.");
+                        else band.Coefficients = integerPlane ?? throw new InvalidOperationException("JPEG 2000: a reversible band in an irreversible tile-component.");
+                        band.Offset = layout.OffsetOf(r, b);
+                        band.Stride = layout.Stride;
+                    }
+                }
+            }
+            else if (arrays is not null) TakeBandArrays(tile, arrays);
 
             var tBlocks = stats is null ? 0 : Stopwatch.GetTimestamp();
             for (var r = 0; r < tile.DecodedResolutions; r++)
@@ -354,7 +379,7 @@ public static partial class Jpeg2000Decoder
                         if (stats is not null && block.PassCount > 0) stats.Blocks++;
                     }
 
-                    if (stats is not null)
+                    if (stats is not null && !inPlace)
                     {
                         var bytes = (long)band.Coefficients.Length * sizeof(int) + (long)band.Values.Length * sizeof(float);
                         stats.BandArrayBytes += bytes;
@@ -368,9 +393,26 @@ public static partial class Jpeg2000Decoder
 
             var decodedBounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
             budget.Charge(decodedBounds.Width, decodedBounds.Height);
-            if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions, arrays?.Reals);
-            else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions, arrays?.Integers);
-            if (arrays is not null) GiveBackBandArrays(tile, arrays);
+            if (inPlace)
+            {
+                // The plane is the component's result; the bands' windows into it are dropped with the tile.
+                if (realPlane is not null)
+                {
+                    InverseWavelet.ReconstructInPlaceIrreversible(tile, tile.DecodedResolutions, realPlane);
+                    reals[c] = realPlane;
+                }
+                else if (integerPlane is not null)
+                {
+                    InverseWavelet.ReconstructInPlace(tile, tile.DecodedResolutions, integerPlane);
+                    integers[c] = integerPlane;
+                }
+            }
+            else
+            {
+                if (tile.Irreversible) reals[c] = InverseWavelet.ReconstructIrreversible(tile, tile.DecodedResolutions, arrays?.Reals);
+                else integers[c] = InverseWavelet.Reconstruct(tile, tile.DecodedResolutions, arrays?.Integers);
+                if (arrays is not null) GiveBackBandArrays(tile, arrays);
+            }
             if (stats is not null)
             {
                 waveletTicks += Stopwatch.GetTimestamp() - tWavelet;

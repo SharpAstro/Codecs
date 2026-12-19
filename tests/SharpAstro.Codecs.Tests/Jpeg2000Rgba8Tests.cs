@@ -177,6 +177,31 @@ public sealed class Jpeg2000Rgba8Tests
         (Allocated(5) - Allocated(6)).ShouldBeGreaterThanOrEqualTo(2 * planeBytes);
     }
 
+    [Fact]
+    public void ReconstructingInPlace_AllocatesNoBandArraysAndNoSpare()
+    {
+        var data = Read(Path.Combine("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2"));
+        var image = Jpeg2000Decoder.Decode(data);
+        var planeBytes = (long)image.Width * image.Height * sizeof(float);
+
+        long Allocated(int level)
+        {
+            InverseWavelet.LevelOverride = level;
+            try
+            {
+                Jpeg2000Decoder.Decode(data);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                Jpeg2000Decoder.Decode(data);
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            finally { InverseWavelet.LevelOverride = null; }
+        }
+
+        // Cut 6 holds one component's band arrays (a plane's worth) and the spare (the level below, a quarter) at
+        // once; cut 7 holds neither. 4 KB of slack for the small records that differ (the strip temporary is pooled, not allocated).
+        (Allocated(6) - Allocated(7)).ShouldBeGreaterThanOrEqualTo(planeBytes + planeBytes / 4 - 4096);
+    }
+
     private static bool TakesRgba8(Jpeg2000Image image) =>
         image.BitDepth == 8 && image.Components is 1 or 3
         && image.Colour is not { EnumeratedColourSpace: Jp2EnumeratedColourSpace.Sycc };

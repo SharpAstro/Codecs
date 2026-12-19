@@ -380,7 +380,9 @@ internal static class InverseWavelet
     /// with the scalar <see cref="Filter97"/>, five column sweeps, scalar convert, zeroed arrays), and each
     /// number above it adds one cut from Codecs #114 (1 the interleave folded into the row pass, 2 the vector
     /// row filter, 3 the fused vertical pipeline, 4 the vector convert, 5 uninitialised planes; 6, from Codecs 4.1,
-    /// the band arrays and the spare buffer handed from one component to the next, <see cref="DecodeArrays"/>). Production is
+    /// the band arrays and the spare buffer handed from one component to the next, <see cref="DecodeArrays"/>; 7, Codecs #127,
+    /// reconstruct in place: one plane per component at the decoded resolution, the bands windows into it in the
+    /// <see cref="MallatLayout"/>, both wavelets reconstructing inside it, so no band arrays and no spare). Production is
     /// always the newest; the number is only ever set by a test, so a machine that runs one form cannot let
     /// the other rot. (The A/B timing of the cuts used an environment variable for the same switch, removed.)
     /// </summary>
@@ -694,9 +696,21 @@ internal static class InverseWavelet
             y[j] = signal[Mirror(i0 - margin + j, i0, i1) - i0];
         }
 
+        var x = lifted.AsSpan(0, count);
+        Lift53(y, x, i0, i1);
+        x.Slice(margin, length).CopyTo(signal);
+    }
+
+    /// <summary>
+    /// The two lifting steps of F.3.8.2 over an extended line <paramref name="y"/> (the signal with two samples
+    /// of symmetric extension each side, the first of them at index <c>i0 - 2</c>), leaving the lifted line in
+    /// <paramref name="x"/> (same length). Shared by <see cref="Filter"/> and the in-place row filter.
+    /// </summary>
+    private static void Lift53(Span<int> y, Span<int> x, int i0, int i1)
+    {
+        const int margin = 2;
         var low = FloorHalf(i0);
         var high = FloorHalf(i1);
-        var x = lifted.AsSpan(0, count);
         y.CopyTo(x);
 
         var origin = i0 - margin;
@@ -721,8 +735,6 @@ internal static class InverseWavelet
 
             x[index] = y[index] + ((x[index - 1] + x[index + 1]) >> 1);
         }
-
-        x.Slice(margin, length).CopyTo(signal);
     }
 
     /// <summary>
@@ -774,6 +786,196 @@ internal static class InverseWavelet
             }
 
             for (; x < width; x++) row[x] += (above[x] + below[x]) >> 1;
+        }
+    }
+
+    /// <summary>
+    /// Columns per strip of the in-place vertical pass (cut 7): a strip is gathered into a small temporary of
+    /// rows this wide, filtered, and written back. A multiple of <see cref="Vector{T}.Count"/> so a strip is
+    /// whole vectors (the last strip of a level may be narrower).
+    /// </summary>
+    internal static readonly int StripWidth = Math.Max(16, Vector<float>.Count);
+
+    /// <summary>
+    /// Cut 7 (Codecs #127): reconstructs a 9/7 tile-component in place. <paramref name="plane"/> is one array at the
+    /// decoded resolution, rows of that resolution's width, with every decoded band already in its
+    /// <see cref="MallatLayout"/> quadrant (tier-1 wrote it there). Each level r climbs inside the
+    /// <c>[0, w_r) x [0, h_r)</c> corner: its rows are filtered horizontally where they stand (low half at the row
+    /// start, high half after the level below's width), then its columns in strips. On return the plane holds the
+    /// samples, row-major, before rounding: no band arrays and no spare buffer.
+    /// </summary>
+    internal static void ReconstructInPlaceIrreversible(TileComponent tile, int resolutions, float[] plane)
+    {
+        if (resolutions <= 1) return;
+
+        var top = tile.Resolutions[resolutions - 1].Bounds;
+        var stride = top.Width;
+        var extended = new float[top.Width + 2 * IrreversibleMargin];
+        var strip = System.Buffers.ArrayPool<float>.Shared.Rent(checked(top.Height * StripWidth));
+        try
+        {
+            for (var r = 1; r < resolutions; r++)
+            {
+                var bounds = tile.Resolutions[r].Bounds;
+                if (bounds.Width == 0 || bounds.Height == 0) continue;
+
+                RowsInPlace97(plane, stride, bounds, tile.Resolutions[r - 1].Bounds, extended);
+                ColumnsInPlace97(plane, stride, bounds, tile.Resolutions[r - 1].Bounds, strip);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<float>.Shared.Return(strip);
+        }
+    }
+
+    /// <summary>
+    /// The row pass of one level, in place. A plane row below the level underneath's height holds an LL row then an
+    /// HL row (it is an even row of the level), and one at or below it an LH row then an HH row (an odd one); either
+    /// way the low half starts the row and the high half starts after the level underneath's width, so every row is
+    /// the same call. The filter reads every sample of the row into its scratch before it writes any back
+    /// (<see cref="FilterRowVector97"/>: the scaling and the extension, then the lifting, then the zip out), which is
+    /// the only reason writing the result over its own source is safe. The rows stay in this (Mallat) order.
+    /// </summary>
+    private static void RowsInPlace97(float[] plane, int stride, Rect bounds, Rect below, float[] extended)
+    {
+        for (var p = 0; p < bounds.Height; p++)
+        {
+            var start = p * stride;
+            FilterRowVector97(
+                plane.AsSpan(start, bounds.Width), bounds.X0, bounds.X1,
+                plane, start, below.X0,
+                plane, start + below.Width, bounds.X0 >> 1,
+                extended);
+        }
+    }
+
+    /// <summary>
+    /// The column pass of one level, in place, over strips of <see cref="StripWidth"/> columns: the strip's rows are
+    /// gathered into natural order (absolute row <c>a</c> even is plane row <c>a/2 - below.Y0</c>, odd is
+    /// <c>below.Height + a/2 - floor(Y0/2)</c>), run through <see cref="VerticalStep97"/> (the same pipeline as cut 3,
+    /// so every sample gets the same operations with the same operands) and written back to plane rows 0 onward.
+    /// </summary>
+    private static void ColumnsInPlace97(float[] plane, int stride, Rect bounds, Rect below, float[] strip)
+    {
+        var height = bounds.Height;
+        if (height <= 1)
+        {
+            if (height == 1) RefuseALoneHighPassSample(bounds.Y0);
+            return;
+        }
+
+        var lowRows = below.Height;
+        var highY0 = bounds.Y0 >> 1;
+        for (var c = 0; c < bounds.Width; c += StripWidth)
+        {
+            var width = Math.Min(StripWidth, bounds.Width - c);
+            var rows = strip.AsSpan(0, height * width);
+            for (var y = 0; y < height; y++)
+            {
+                var a = bounds.Y0 + y;
+                var p = (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
+                plane.AsSpan(p * stride + c, width).CopyTo(rows.Slice(y * width, width));
+            }
+
+            for (var t = 0; t < height + 4; t++) VerticalStep97(rows, width, height, bounds.Y0, t);
+
+            for (var y = 0; y < height; y++)
+                rows.Slice(y * width, width).CopyTo(plane.AsSpan(y * stride + c, width));
+        }
+    }
+
+    /// <summary><see cref="ReconstructInPlaceIrreversible"/> for a 5/3 tile-component, in integers.</summary>
+    internal static void ReconstructInPlace(TileComponent tile, int resolutions, int[] plane)
+    {
+        if (resolutions <= 1) return;
+
+        var top = tile.Resolutions[resolutions - 1].Bounds;
+        var stride = top.Width;
+        var line = Math.Max(top.Width, top.Height) + 8;
+        var extended = new int[line];
+        var lifted = new int[line];
+        var strip = System.Buffers.ArrayPool<int>.Shared.Rent(checked(top.Height * StripWidth));
+        try
+        {
+            for (var r = 1; r < resolutions; r++)
+            {
+                var bounds = tile.Resolutions[r].Bounds;
+                if (bounds.Width == 0 || bounds.Height == 0) continue;
+                var below = tile.Resolutions[r - 1].Bounds;
+
+                for (var p = 0; p < bounds.Height; p++)
+                    RowInPlace53(plane.AsSpan(p * stride, bounds.Width), below.Width, bounds.X0, bounds.X1, extended, lifted);
+
+                ColumnsInPlace53(plane, stride, bounds, below, strip);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<int>.Shared.Return(strip);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Filter"/> for a row held as its two halves in one span: the samples at the even indices of
+    /// <c>[i0, i1)</c> from the start of <paramref name="row"/>, those at the odd indices from
+    /// <paramref name="lowCount"/>. The extended line is filled from both halves before anything is written back, so
+    /// the result may go over its own source.
+    /// </summary>
+    private static void RowInPlace53(Span<int> row, int lowCount, int i0, int i1, int[] extended, int[] lifted)
+    {
+        var length = i1 - i0;
+        if (length <= 0) return;
+
+        if (length == 1)
+        {
+            RefuseALoneHighPassSample(i0);
+            return;
+        }
+
+        const int margin = 2;
+        var count = length + 2 * margin;
+        var y = extended.AsSpan(0, count);
+        var lowU0 = (i0 + 1) >> 1;
+        var highU0 = i0 >> 1;
+        for (var j = 0; j < count; j++)
+        {
+            var m = Mirror(i0 - margin + j, i0, i1);
+            y[j] = (m & 1) == 0 ? row[(m >> 1) - lowU0] : row[lowCount + (m >> 1) - highU0];
+        }
+
+        var x = lifted.AsSpan(0, count);
+        Lift53(y, x, i0, i1);
+        for (var k = 0; k < length; k++) row[k] = x[margin + k];
+    }
+
+    /// <summary><see cref="ColumnsInPlace97"/> for 5/3: the strip goes through <see cref="FilterColumns"/>.</summary>
+    private static void ColumnsInPlace53(int[] plane, int stride, Rect bounds, Rect below, int[] strip)
+    {
+        var height = bounds.Height;
+        if (height <= 1)
+        {
+            if (height == 1) RefuseALoneHighPassSample(bounds.Y0);
+            return;
+        }
+
+        var lowRows = below.Height;
+        var highY0 = bounds.Y0 >> 1;
+        for (var c = 0; c < bounds.Width; c += StripWidth)
+        {
+            var width = Math.Min(StripWidth, bounds.Width - c);
+            var rows = strip.AsSpan(0, height * width);
+            for (var y = 0; y < height; y++)
+            {
+                var a = bounds.Y0 + y;
+                var p = (a & 1) == 0 ? (a >> 1) - below.Y0 : lowRows + (a >> 1) - highY0;
+                plane.AsSpan(p * stride + c, width).CopyTo(rows.Slice(y * width, width));
+            }
+
+            FilterColumns(rows, width, bounds.Y0, bounds.Y1);
+
+            for (var y = 0; y < height; y++)
+                rows.Slice(y * width, width).CopyTo(plane.AsSpan(y * stride + c, width));
         }
     }
 
@@ -992,6 +1194,76 @@ internal static class InverseWavelet
 
         for (var t = 0; t < height + 4; t++) VerticalStep97(samples, width, height, y0, t);
         return samples;
+    }
+
+    /// <summary>
+    /// The in-place 9/7 row filter, for tests: the row is laid out as <c>low ++ high</c> in one array (low at the
+    /// start, high after <paramref name="low"/>'s length), filtered where it stands, and its samples returned.
+    /// </summary>
+    internal static float[] FilterRowInPlace97ForTests(float[] low, float[] high, int i0, int i1)
+    {
+        var length = Math.Max(0, i1 - i0);
+        var row = new float[Math.Max(length, low.Length + high.Length)];
+        low.CopyTo(row, 0);
+        high.CopyTo(row, low.Length);
+        var scratch = new float[length + 2 * IrreversibleMargin];
+        FilterRowVector97(row.AsSpan(0, length), i0, i1, row, 0, (i0 + 1) >> 1, row, low.Length, i0 >> 1, scratch);
+        return row.AsSpan(0, length).ToArray();
+    }
+
+    /// <summary>The in-place 5/3 row filter, for tests: an interleaved row is split into halves, filtered, and returned.</summary>
+    internal static int[] FilterRowInPlace53ForTests(int[] interleaved, int i0, int i1)
+    {
+        var length = Math.Max(0, i1 - i0);
+        var row = new int[length];
+        var lowCount = 0;
+        for (var i = i0; i < i1; i++) if ((i & 1) == 0) lowCount++;
+        int l = 0, h = lowCount;
+        for (var i = i0; i < i1; i++) row[(i & 1) == 0 ? l++ : h++] = interleaved[i - i0];
+        RowInPlace53(row, lowCount, i0, i1, new int[length + 8], new int[length + 8]);
+        return row;
+    }
+
+    /// <summary>
+    /// The strip vertical pass, for tests: <paramref name="natural"/> is the rows (already filtered horizontally) in
+    /// natural order; they are put in Mallat row order (even absolute rows first), run through the strips, and the
+    /// result returned in natural order, that is, as the plane's first rows hold it.
+    /// </summary>
+    internal static float[] VerticalStrips97ForTests(float[] natural, int width, int height, int y0)
+    {
+        var (plane, bounds, below) = ToMallatRows(natural, width, height, y0);
+        ColumnsInPlace97(plane, width, bounds, below, new float[Math.Max(1, height * StripWidth)]);
+        return plane;
+    }
+
+    /// <summary>The 5/3 counterpart of <see cref="VerticalStrips97ForTests"/>.</summary>
+    internal static int[] VerticalStrips53ForTests(int[] natural, int width, int height, int y0)
+    {
+        var (plane, bounds, below) = ToMallatRows(natural, width, height, y0);
+        ColumnsInPlace53(plane, width, bounds, below, new int[Math.Max(1, height * StripWidth)]);
+        return plane;
+    }
+
+    /// <summary>The 5/3 vertical pass over a natural-order plane through <see cref="FilterColumns"/>, the reference.</summary>
+    internal static int[] Vertical53ForTests(int[] plane, int width, int height, int y0)
+    {
+        var samples = (int[])plane.Clone();
+        FilterColumns(samples, width, y0, y0 + height);
+        return samples;
+    }
+
+    private static (T[] Plane, Rect Bounds, Rect Below) ToMallatRows<T>(T[] natural, int width, int height, int y0)
+    {
+        var lowRows = ((y0 + height + 1) >> 1) - ((y0 + 1) >> 1);
+        var plane = new T[natural.Length];
+        for (var y = 0; y < height; y++)
+        {
+            var a = y0 + y;
+            var p = (a & 1) == 0 ? (a >> 1) - ((y0 + 1) >> 1) : lowRows + (a >> 1) - (y0 >> 1);
+            natural.AsSpan(y * width, width).CopyTo(plane.AsSpan(p * width, width));
+        }
+
+        return (plane, new Rect(0, y0, width, y0 + height), new Rect(0, (y0 + 1) >> 1, width, ((y0 + height + 1) >> 1)));
     }
 
     /// <summary>The 9/7 counterpart of <see cref="FilterForTests"/>.</summary>
