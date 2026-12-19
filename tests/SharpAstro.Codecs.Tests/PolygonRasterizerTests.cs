@@ -110,6 +110,37 @@ public class PolygonRasterizerTests
         return Red(image, 50, 50);
     }
 
+    /// <summary>
+    /// The sub-sample count is how many heights of each pixel row are sampled. A strip from y = 10 to 10.3 covers 30% of
+    /// row 10: one sample at its middle (10.5) misses it, four (10.125 to 10.875) catch one, ten (10.05 to 10.95) catch
+    /// three. Across the row the coverage stays exact, so the strip's interior pixels read 0, 0.25 and 0.3.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 0f)]
+    [InlineData(4, 0.25f)]
+    [InlineData(10, 0.3f)]
+    public void TheSubSampleCountIsHowManyHeightsOfARowAreSampled(int subSamples, float coverage)
+    {
+        var mask = new CoverageMask(100, 100);
+        new PolygonRasterizer(subSamples).FillInto(mask, [10, 10, 90, 10, 90, 10.3f, 10, 10.3f], [], evenOdd: false);
+
+        Assert.Equal(coverage, mask.Row(10)[50], 5);
+        Assert.Equal(0f, mask.Row(11)[50]);
+    }
+
+    [Fact]
+    public void WithNoCountItSamplesFourHeights()
+    {
+        var mask = new CoverageMask(100, 100);
+        new PolygonRasterizer().FillInto(mask, [10, 10, 90, 10, 90, 10.3f, 10, 10.3f], [], evenOdd: false);
+
+        Assert.Equal(4, PolygonRasterizer.DefaultSubSamples);
+        Assert.Equal(0.25f, mask.Row(10)[50], 5);
+    }
+
+    [Fact]
+    public void ACountBelowOneIsRefused() => Assert.Throws<ArgumentOutOfRangeException>(() => new PolygonRasterizer(0));
+
     private static RgbaImage Fill(float[] points, int[] contourStarts, bool evenOdd)
     {
         var image = new RgbaImage(100, 100);

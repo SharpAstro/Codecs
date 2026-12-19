@@ -13,7 +13,7 @@ namespace SharpAstro.Raster;
 /// <para><b>Anti-aliasing is not decoration when the output is small.</b> Testing pixel centres
 /// turns a downscaled drawing into noise: every hairline either lands on a centre and draws at full
 /// strength or misses and vanishes, so a regular hatch becomes a moire. Coverage is accumulated over
-/// <see cref="SubSamples"/> horizontal sub-scanlines per pixel row, each contributing exact
+/// horizontal sub-scanlines per pixel row (<see cref="DefaultSubSamples"/> unless asked), each contributing exact
 /// fractional x coverage at its span ends, which is where the quality actually comes from: the
 /// vertical direction is sampled, the horizontal direction is analytic.</para>
 ///
@@ -24,11 +24,24 @@ namespace SharpAstro.Raster;
 public sealed class PolygonRasterizer
 {
     /// <summary>
-    /// Vertical sub-scanlines per pixel row. Four is the knee: it resolves the near-horizontal
-    /// hairlines a drawing is full of, and going to eight costs another full sweep for a difference
-    /// that does not survive being looked at in a small image.
+    /// Vertical sub-scanlines per pixel row unless asked otherwise. Four is the knee: it resolves the
+    /// near-horizontal hairlines a drawing is full of, and going to eight costs another full sweep for
+    /// a difference that does not survive being looked at in a small image.
     /// </summary>
-    private const int SubSamples = 4;
+    public const int DefaultSubSamples = 4;
+
+    private readonly int _subSamples;
+
+    /// <param name="subSamples">
+    /// Vertical sub-scanlines per pixel row, at least 1: a row's coverage is sampled at that many evenly
+    /// spaced heights, while across the row it stays exact. A glyph rasterizer that lets its caller choose
+    /// (SharpAstro.Fonts' SmoothRasterizer) passes the choice on.
+    /// </param>
+    public PolygonRasterizer(int subSamples = DefaultSubSamples)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(subSamples, 1);
+        _subSamples = subSamples;
+    }
 
     private readonly record struct Edge(float YMin, float YMax, float XAtYMin, float DxDy, int Dir);
 
@@ -80,7 +93,7 @@ public sealed class PolygonRasterizer
 
         _active.Clear();
         var next = 0;
-        const float weight = 1f / SubSamples;
+        var weight = 1f / _subSamples;
 
         for (var py = yStart; py <= yEnd; py++)
         {
@@ -104,9 +117,9 @@ public sealed class PolygonRasterizer
                 continue;
             }
 
-            for (var s = 0; s < SubSamples; s++)
+            for (var s = 0; s < _subSamples; s++)
             {
-                var sy = py + (s + 0.5f) / SubSamples;
+                var sy = py + (s + 0.5f) / _subSamples;
                 _crossings.Clear();
 
                 foreach (var i in _active)
