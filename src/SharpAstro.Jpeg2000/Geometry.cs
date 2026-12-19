@@ -145,6 +145,17 @@ internal sealed class Subband
     public required float[] Values { get; set; }
 
     /// <summary>
+    /// The window the band's coefficients live in: the sample at band coordinates (x, y), counted from
+    /// <see cref="Bounds"/>' corner, is at <c>Offset + y * Stride + x</c> of <see cref="Coefficients"/> or
+    /// <see cref="Values"/>. A band with an array of its own has Offset 0 and Stride = <c>Bounds.Width</c>; a band
+    /// reconstructed in a larger plane would point into that plane. Every reader and writer goes through it.
+    /// </summary>
+    public int Offset { get; set; }
+
+    /// <summary>Samples from one row of the band's window to the next; see <see cref="Offset"/>.</summary>
+    public int Stride { get; set; }
+
+    /// <summary>
     /// The precinct's inclusion tag tree: for each code-block, the quality layer
     /// that first carries it.
     /// </summary>
@@ -383,6 +394,8 @@ internal sealed class TileComponent
             Blocks = blocks,
             Irreversible = irreversible,
             StepSize = stepSize,
+            Offset = 0,
+            Stride = bounds.Width,
             Coefficients = decoded && !irreversible ? new int[bounds.Area] : [],
             Values = decoded && irreversible ? new float[bounds.Area] : [],
         };

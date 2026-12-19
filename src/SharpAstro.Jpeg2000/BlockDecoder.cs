@@ -546,13 +546,12 @@ internal sealed class BlockState
     /// </summary>
     public void WriteTo(Subband band, CodeBlock block)
     {
-        var bandWidth = band.Bounds.Width;
         var offsetX = block.Bounds.X0 - band.Bounds.X0;
         var offsetY = block.Bounds.Y0 - band.Bounds.Y0;
 
         if (band.Irreversible)
         {
-            WriteDequantized(band, bandWidth, offsetX, offsetY);
+            WriteDequantized(band, offsetX, offsetY);
             return;
         }
 
@@ -567,7 +566,7 @@ internal sealed class BlockState
                 var lowest = _lowestPlane[i];
                 if (lowest > 0) magnitude += 1 << (lowest - 1);
 
-                band.Coefficients[(offsetY + y) * bandWidth + offsetX + x] =
+                band.Coefficients[band.Offset + (offsetY + y) * band.Stride + offsetX + x] =
                     (_flags[i] & Negative) != 0 ? -magnitude : magnitude;
             }
         }
@@ -580,7 +579,7 @@ internal sealed class BlockState
     /// lower edge, and the middle of it is the best guess. On the reversible path the same half
     /// falls below the last bit and rounds away.
     /// </summary>
-    private void WriteDequantized(Subband band, int bandWidth, int offsetX, int offsetY)
+    private void WriteDequantized(Subband band, int offsetX, int offsetY)
     {
         var step = band.StepSize;
 
@@ -593,7 +592,7 @@ internal sealed class BlockState
                 if (magnitude == 0) continue;
 
                 var value = (magnitude + MathF.ScaleB(0.5f, _lowestPlane[i])) * step;
-                band.Values[(offsetY + y) * bandWidth + offsetX + x] = (_flags[i] & Negative) != 0 ? -value : value;
+                band.Values[band.Offset + (offsetY + y) * band.Stride + offsetX + x] = (_flags[i] & Negative) != 0 ? -value : value;
             }
         }
     }
