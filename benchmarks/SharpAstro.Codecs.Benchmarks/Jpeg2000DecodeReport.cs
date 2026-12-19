@@ -100,7 +100,7 @@ internal static partial class Jpeg2000DecodeReport
         Console.WriteLine("       " + string.Join("  ", stages.Select(s => $"{s.Name} {s.Ms:F1} ms ({100 * s.Ms / total:F0}%)")) + $"  | total {total:F1} ms");
         var f = all[0];
         const double mb = 1048576.0;
-        Console.WriteLine($"       blocks {f.Blocks}; band arrays {f.BandArrayBytes / mb:F1} MB; DWT result planes {f.WaveletBufferBytes / mb:F1} MB (+ ~25% ping-pong each); output {f.OutputBytes / mb:F1} MB; largest array {f.LargestArrayBytes / mb:F1} MB; arrays >= 85 KB: {f.LohArrays}");
+        Console.WriteLine($"       blocks {f.Blocks}; band arrays {f.BandArrayBytes / mb:F1} MB (0 when the bands are windows into the planes); DWT result planes {f.WaveletBufferBytes / mb:F1} MB (+ ~25% ping-pong each below Level 7); output {f.OutputBytes / mb:F1} MB; largest array {f.LargestArrayBytes / mb:F1} MB; arrays >= 85 KB: {f.LohArrays}");
     }
 
     private static double Median(List<double> v) { var s = v.Order().ToList(); return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2; }

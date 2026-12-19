@@ -71,7 +71,7 @@ public sealed class Jpeg2000ScratchTests
     [Fact]
     public void ARepeatOfASize_AllocatesAboutItsRgba()
     {
-        // The real 9/7 RGB scan crop: three float planes, band arrays and a spare, about 17 bytes a pixel of scratch.
+        // The real 9/7 RGB scan crop: three float planes (the bands are windows into them), about 12 bytes a pixel of scratch.
         var data = Read(IaCrop);
         var scratch = new Jpeg2000Scratch(maxRetainedBytes: 64L << 20);
         Jpeg2000Decoder.DecodeRgba8(data, 0);
@@ -93,6 +93,7 @@ public sealed class Jpeg2000ScratchTests
         var rgbaBytes = (long)fresh.Rgba.Length;
         var planeBytes = (long)fresh.Width * fresh.Height * sizeof(float);
         withScratch.ShouldBeLessThan(rgbaBytes + planeBytes / 2, $"{withScratch:N0} bytes with the scratch, {withoutScratch:N0} without");
+        // Without one it allocates the RGBA and its three planes (a rented plane is a new array of exactly its length).
         withoutScratch.ShouldBeGreaterThan(rgbaBytes + 3 * planeBytes);
     }
 
@@ -152,7 +153,8 @@ public sealed class Jpeg2000ScratchTests
         var unlimited = new Jpeg2000Scratch(maxRetainedBytes: long.MaxValue);
         Jpeg2000Decoder.DecodeRgba8(data, 0, unlimited);
         var everything = unlimited.RetainedBytes;
-        everything.ShouldBeGreaterThan(3L * 512 * 512 * sizeof(float));
+        // Reconstructed in place (Codecs #127), a decode keeps exactly its three planes: no band arrays, no spare.
+        everything.ShouldBe(3L * 512 * 512 * sizeof(float));
 
         var limit = everything / 2;
         var limited = new Jpeg2000Scratch(limit);

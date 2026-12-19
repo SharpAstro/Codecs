@@ -5,7 +5,9 @@ using System.Runtime.CompilerServices;
 namespace SharpAstro.Jpeg2000;
 
 /// <summary>
-/// The large arrays one decode hands back and takes again. A component's band arrays are needed only from its tier-1
+/// The large arrays one decode hands back and takes again. (From Level 7, Codecs #127, a component's bands are windows into
+/// its one result plane and the wavelet reconstructs in it, so a decode rents just that plane per component; what follows
+/// describes the separate band arrays and spare of Level 6, still the reference.) A component's band arrays are needed only from its tier-1
 /// until its wavelet has run, and the wavelet's spare buffer only during it, so the next component (in practice the
 /// same size: the three of an RGB image share one geometry) reuses them instead of allocating its own. Before this a
 /// 3-component image allocated its band storage three times over, every array on the large object heap. Nothing is
