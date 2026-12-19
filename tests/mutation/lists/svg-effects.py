@@ -63,7 +63,7 @@ M = [
   'steps.Add(sx < 0 || sy < 0 || (sx == 0 && sy == 0) || !double.IsFinite(sx + sy)',
   'steps.Add((sx == 0 && sy == 0) || !double.IsFinite(sx + sy)'),
  ("a flood's opacity is ignored", F, 'both',
-  'return color with { A = (byte)Math.Clamp(Math.Round(color.A * opacity, MidpointRounding.AwayFromZero), 0, 255) };',
+  'return color with { Alpha = (byte)Math.Clamp(Math.Round(color.Alpha * opacity, MidpointRounding.AwayFromZero), 0, 255) };',
   'return color;'),
  ("a flood's currentColor is black", F, 'both',
   'if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) color = style.Color;',
@@ -154,10 +154,10 @@ M = [
   'if (values < 0 && kind is FilterTransferKind.Table or FilterTransferKind.Discrete)'),
 
  # ---- The scene's colour -----------------------------------------------------------------------------------------
- ('an alpha multiplied is cut off, not rounded', 'src/SharpAstro.Vector/VectorScene.cs', 'codecs',
-  '(byte)Math.Clamp((int)MathF.Round(A * multiplier), 0, 255)',
-  '(byte)Math.Clamp((int)(A * multiplier), 0, 255)'),
- ('a colour between two is not held to the two at the ends', 'src/SharpAstro.Vector/VectorScene.cs', 'codecs',
+ ('an alpha multiplied is cut off, not rounded', 'src/SharpAstro.Codecs.Abstractions/RGBAColor32.cs', 'codecs',
+  '(byte)Math.Clamp((int)MathF.Round(Alpha * multiplier), 0, 255)',
+  '(byte)Math.Clamp((int)(Alpha * multiplier), 0, 255)'),
+ ('a colour between two is not held to the two at the ends', 'src/SharpAstro.Codecs.Abstractions/RGBAColor32.cs', 'codecs',
   '        if (t >= 1) return b;\n',
   ''),
 ]
