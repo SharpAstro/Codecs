@@ -14,7 +14,7 @@ namespace SharpAstro.Jpeg2000;
 /// level tile it exactly on any origin, odd or even.
 /// </para>
 /// <para>
-/// Nothing decodes through it yet: it only says where a band would go. Levels a reduced decode leaves out
+/// The in-place reconstruction (4.8) decodes through it: tier-1 writes each band into the quadrant it says, and the wavelet filters inside it. Levels a reduced decode leaves out
 /// get no place.
 /// </para>
 /// </summary>

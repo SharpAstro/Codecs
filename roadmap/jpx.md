@@ -543,37 +543,33 @@ What was measured on the way, which the next person will want:
 ## Reconstruct in place (Codecs #127)
 
 Cut 7 of `InverseWavelet.Level`, 4.8. Each tile-component holds one plane; tier-1 writes every subband into its Mallat quadrant
-(`MallatLayout`, bands are windows); a level filters its rows where they stand (`RowsInPlace97`, `RowInPlace53`), then its columns in
-strips of `StripWidth` columns (`ColumnsInPlace97`/`53`): a strip is gathered into natural row order, run through the same
-`VerticalStep97` pipeline as cut 3 (or `FilterColumns` for 5/3) and written back to plane rows 0 onward. The write-back cannot be fused into the
-steps: plane row y may not have been gathered yet. Byte-identical to cut 6 on every fixture at reduce 0-2.
+(`MallatLayout`, bands are windows). A 9/7 level runs `RowsInPlace97`, which filters each plane row from where it stands and writes
+it to its natural row (cycles of the even-then-odd permutation, one saved row per cycle, no copy pass), then `ColumnsInPlace97`, cut 3's
+`VerticalStep97` pipeline over whole rows in place (it takes a stride). The 5/3 path (`RowInPlace53`, `ColumnsInPlace53`) still gathers strips
+of `StripWidth` columns. Byte-identical to cut 6 on every fixture at reduce 0-2.
 
-**What it bought** (3 alternating pairs, separate processes, SE1): allocation per full decode 220.4 to 172.7 MB, arrays of 85 KB or more 40
-to 4, no band arrays, a 3-component 9/7 decode ~16 bytes a pixel (was ~21), a scratch ~12 (was ~17); six images over a 300 MB live heap
-with a scratch: retained 180.3 to 127.3 MB, peak working set 1401 to 915 MB; without: 645 to 493 MB allocated a round, gen-2 59 to 47. Tables
-are in the 4.8 CHANGELOG entry.
+**What it bought:** allocation per full decode 220.4 to 172.7 MB, arrays of 85 KB or more 40 to 4, no band arrays, a 3-component 9/7 decode
+~16 bytes a pixel (was ~21), a scratch ~12 (was ~17); six images over a 300 MB live heap: no scratch 645 to 492 MB a round, gen-2 59 to 45,
+CPU 293 to 252 ms; with a scratch retained 180.3 to 127.3 MB, allocation and CPU unchanged. Tables are in the 4.8 CHANGELOG entry.
 
-**What it cost: time at reduce 0.** Median ms, cut 6 / cut 7: full 106.6 / 165.2, reduce 1 44.4 / 43.8, reduce 2 15.1 / 15.4, crops equal. The
-split of the full decode's inverse DWT (same sitting): cut 6 53-57 ms; cut 7 80-85 ms, of which the row pass alone (column pass skipped in a
-throwaway build, output wrong) is 25 ms. So the strip column pass is ~55-60 ms against about 30 for cut 6's whole-row vector column pass.
+**What it cost, and what was done about it.** The first form (strips for the 9/7 too) was 35-55% slower at reduce 0 (IA scan: 106.6 / 165.2 ms
+in the first sitting, 127.7 / 172.6 in the review's). Timed: the strip column pass was ~55-60 ms against ~30 for cut 6's whole-row pass,
+because a strip of 32 floats touches two cache lines in each of 4076 rows at a 9,820-byte stride, twice (gather, write-back). The tries:
 
-**The tries, each A/B'd (full image, whole decode, ms):**
-
-| try | result | kept |
+| try | full image, whole decode, ms | kept |
 |---|---|---|
-| strip 8 columns | 196 / 194 / 191 | no |
-| strip 16 | 174 / 162 / 166 | no |
-| strip 32 | 159 / 171 / 159 | **yes** (by a hair; 16-64 are inside the spread) |
-| strip 64 | 174 / 170 / 162 | no |
-| gather each strip row just before its pipeline step (w16 / w32 / w64) | 191 / 161 / 175 (cut 6 104) | no, no help |
+| strip 8 / 16 / 32 / 64 columns | 196, 166, 159-171, 170 | no; 32 by a hair, all slower than cut 6 |
+| gather each strip row just before its pipeline step | 161-191 | no, no help |
+| rows permuted by cycles in a separate pass, then the whole-row pipeline | stages 128.5 against 108.1 (cut 6) | superseded |
+| **rows permuted inside the row pass (each natural row is the filter of its source row), whole-row pipeline** | stages 99-125 against 102-109; ours median 143 against 125 | **yes** |
 
-**Hypothesis, not proved:** at reduce 0 the plane stride is 9,820 bytes, so a strip of 32 floats (128 bytes) touches two cache lines on each of
-4076 rows, a new page on every row (TLB and cache hostile, twice: gather and write-back), where cut 6 streams whole rows. Reduce 1 (4910-byte
-stride, half the rows) shows no difference, which fits. Not tried, in the order worth trying: (1) an in-place interleave step (a row permutation
-by cycles, moving whole rows) followed by cut 6's whole-row column filtering, which needs no strip but needs the permutation done without a
-second plane; (2) strips as wide as a page (1024 floats) with the pipeline run over fewer, longer rows, at the price of a 16 MB temporary at
-full size; (3) running the three components' column passes on separate threads (the DWT is single-threaded today).
+The separate permutation pass cost ~8 ms more than the fused one (one extra read and write of the plane); the fused form's inverse DWT is
+46-58 ms against cut 6's 55-58. What is left of the 14% on the median of "ours" is not in the stage timers: it sits between them (the plane's
+zeroing and first touch, the RGBA output), and was not resolved. Not tried: the same fusion for the 5/3 path (it needs a strided `FilterColumns`),
+page-wide strips, running the three components' column passes on separate threads.
 
-**Mutation list:** `tests/mutation/lists/jpeg2000-inplace.py`, nine bugs (HL/LH gather swapped, 5/3 same, even row ignoring the origin, pipeline
-tail dropped, last strip row not written back, high half read at the wrong width, 5/3 odd origin, 9/7 and 5/3 planes rented unzeroed). Three were run
-locally and caught (62, 79 and 1 tests); the rest run in CI's `Mutation check`.
+**Mutation list:** `tests/mutation/lists/jpeg2000-inplace.py`, eleven bugs. Run locally with `--only` and caught: the high half read at half of the
+level's width (14 tests), read with the level's origin (36 tests). The other nine have not been run; they run in CI's `Mutation check`.
+The old 9/7 "high half read at half of the width" entry was invisible at origin 0 (the two widths agree there); the fixtures at non-zero origins
+(`origin*`, `rgb-origin3x5`, `lossy97-*origin*`) are what lets the origin-dependent entries be seen.
+

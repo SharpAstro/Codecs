@@ -7,7 +7,7 @@ namespace SharpAstro.Jpeg2000;
 /// The large arrays of one decode, kept for the next. Hand the same scratch to every decode one thread runs
 /// (<see cref="Jpeg2000Decoder.DecodeRgba8(ReadOnlySpan{byte}, int, Jpeg2000Scratch?)"/>,
 /// <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int, Jpeg2000Scratch?)"/>), and a decode of a size it has
-/// decoded before takes its component planes (and, below Level 7, band arrays and a spare buffer) from here instead of allocating them.
+/// decoded before takes its component planes (and, before 4.8, band arrays and a spare buffer) from here instead of allocating them.
 /// <para>
 /// Everything a decode allocates but does not return is scratch: an RGB image's three float planes (the bands are
 /// windows into them and the wavelet reconstructs inside them, Codecs #127), about 12 bytes a pixel against the 4 of the
