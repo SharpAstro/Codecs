@@ -766,9 +766,7 @@ public sealed class JpegFittedDecodeTests
         long Measure(byte[] jpeg)
         {
             JpegDecoder.DecodeFittedTo(jpeg, 1000, 650, dest);
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            JpegDecoder.DecodeFittedTo(jpeg, 1000, 650, dest);
-            return GC.GetAllocatedBytesForCurrentThread() - before;
+            return AllocationReadings.Least(() => JpegDecoder.DecodeFittedTo(jpeg, 1000, 650, dest));
         }
 
         var a = Measure(shorter);

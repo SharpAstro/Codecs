@@ -115,17 +115,12 @@ public sealed class Jpeg2000RasterTests
     public void OnTheIaCrop_TheDirectRaster_AllocatesTwoBytesASampleLess()
     {
         var data = Read("jpeg2000-lossy/ia-addresssettingfo01miss-p1-crop512.jp2");
-        Jpeg2000ImageDecoder.ToRasterFromSamples(Jpeg2000Decoder.Decode(data));
-        Jpeg2000ImageDecoder.ToRaster(data, 0);
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
         var image = Jpeg2000Decoder.Decode(data);
         var expected = Jpeg2000ImageDecoder.ToRasterFromSamples(image);
-        var twoStep = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        before = GC.GetAllocatedBytesForCurrentThread();
         var direct = Jpeg2000ImageDecoder.ToRaster(data, 0);
-        var oneStep = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var twoStep = AllocationReadings.Least(() => Jpeg2000ImageDecoder.ToRasterFromSamples(Jpeg2000Decoder.Decode(data)));
+        var oneStep = AllocationReadings.Least(() => Jpeg2000ImageDecoder.ToRaster(data, 0));
 
         expected.ShouldNotBeNull();
         ShouldBeSame(direct, expected, "ia crop");

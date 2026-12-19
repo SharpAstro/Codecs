@@ -131,17 +131,12 @@ public sealed class Jpeg2000Cmyk8Tests
     public void TheDirectPath_AllocatesLessThanDecode_ByAtLeastTheSamplesItSkips()
     {
         var data = Read("jpeg2000-raw/cmyk64-97.j2k");
-        Jpeg2000Decoder.Decode(data);
-        Jpeg2000Decoder.DecodeCmyk8(data, 0);
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
         var samples = Jpeg2000Decoder.Decode(data);
         var bytes = AsBytes(samples);
-        var twoStep = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        before = GC.GetAllocatedBytesForCurrentThread();
         var direct = Jpeg2000Decoder.DecodeCmyk8(data, 0);
-        var oneStep = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var twoStep = AllocationReadings.Least(() => AsBytes(Jpeg2000Decoder.Decode(data)));
+        var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeCmyk8(data, 0));
 
         direct.ShouldNotBeNull();
         direct.Cmyk.ShouldBe(bytes);
