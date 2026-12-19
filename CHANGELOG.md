@@ -17,7 +17,8 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 ## 4.6
 
 **Raster: `PolygonRasterizer` takes how many heights of each pixel row it samples.** `new PolygonRasterizer(subSamples)`,
-at least 1; `new PolygonRasterizer()` is `DefaultSubSamples`, four, as before, so no pixel changes. It is for
+at least 1; `new PolygonRasterizer()` is `DefaultSubSamples`, four, as before, so no pixel changes, and the parameterless constructor is kept as its own member so a binary built against an
+earlier version still runs without a rebuild. It is for
 SharpAstro.Fonts' `SmoothRasterizer`, which lets its caller choose and is to become an adapter over this sweep: the two
 cover the same pixels on the same edges but for 4 in a million, which differ by one level, and this one is 1.5 times as
 fast on glyphs (SharpAstro/Fonts.Lib#53).

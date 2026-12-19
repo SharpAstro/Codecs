@@ -141,6 +141,10 @@ public class PolygonRasterizerTests
     [Fact]
     public void ACountBelowOneIsRefused() => Assert.Throws<ArgumentOutOfRangeException>(() => new PolygonRasterizer(0));
 
+    [Fact]
+    public void TheParameterlessConstructorStaysItsOwnMember_SoBinariesBuiltAgainstEarlierVersionsStillBind()
+        => Assert.NotNull(typeof(PolygonRasterizer).GetConstructor(Type.EmptyTypes));
+
     private static RgbaImage Fill(float[] points, int[] contourStarts, bool evenOdd)
     {
         var image = new RgbaImage(100, 100);

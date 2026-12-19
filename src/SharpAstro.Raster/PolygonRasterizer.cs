@@ -32,12 +32,20 @@ public sealed class PolygonRasterizer
 
     private readonly int _subSamples;
 
+    /// <summary>
+    /// A rasterizer at <see cref="DefaultSubSamples"/>. An explicit constructor, not a default value on the
+    /// other one, so that a call site compiled against 3.46 to 4.5 (which bound to <c>.ctor()</c>) still runs.
+    /// </summary>
+    public PolygonRasterizer() : this(DefaultSubSamples)
+    {
+    }
+
     /// <param name="subSamples">
     /// Vertical sub-scanlines per pixel row, at least 1: a row's coverage is sampled at that many evenly
     /// spaced heights, while across the row it stays exact. A glyph rasterizer that lets its caller choose
     /// (SharpAstro.Fonts' SmoothRasterizer) passes the choice on.
     /// </param>
-    public PolygonRasterizer(int subSamples = DefaultSubSamples)
+    public PolygonRasterizer(int subSamples)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(subSamples, 1);
         _subSamples = subSamples;
