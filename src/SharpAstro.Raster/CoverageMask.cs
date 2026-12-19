@@ -45,6 +45,9 @@ public sealed class CoverageMask
     /// written outside the window: a fill clips to it as to any mask's edges.
     /// <para>A pixel is only ever raised (see <see cref="MaxRow(int, int, ReadOnlySpan{float})"/>), so what the window
     /// holds is the floor: clear it first to read the fill's own coverage.</para>
+    /// <para>A window's caller reads <see cref="Row"/> and does not call <see cref="FlushTo"/>: a flush clears (and
+    /// composites) the whole rectangle the fill touched, so anything the caller kept there is wiped, not only the pixels
+    /// the fill raised.</para>
     /// </summary>
     public CoverageMask(float[] coverage, int start, int stride, int width, int height)
     {
@@ -72,7 +75,11 @@ public sealed class CoverageMask
 
     public bool IsEmpty => _dirtyTop > _dirtyBottom;
 
-    public ReadOnlySpan<float> Row(int y) => _coverage.AsSpan(_start + y * _stride, Width);
+    public ReadOnlySpan<float> Row(int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)y, (uint)Height);
+        return _coverage.AsSpan(_start + y * _stride, Width);
+    }
 
     /// <summary>
     /// Unions <paramref name="values"/> into row <paramref name="y"/>, keeping the larger per pixel.

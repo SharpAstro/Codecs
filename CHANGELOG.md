@@ -19,8 +19,9 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 **Raster: a `CoverageMask` can be a window onto the caller's own array.** `new CoverageMask(coverage, start, stride,
 width, height)` gathers into `coverage`, row `y` starting at `start + y * stride`, so a caller that reads coverage
 itself rather than compositing it fills its own picture, or a box of it, at no copy and no second picture. A fill clips to
-the window as to any mask's edges, and nothing outside it is written. A pixel is only ever raised, so the window is
-cleared first. Additive: a mask of its own is as before. It is for SharpAstro.Fonts' `SmoothRasterizer` over this sweep,
+the window as to any mask's edges, and nothing outside it is written. A pixel is only ever raised, so the caller
+clears the window first. `FlushTo` on a window wipes the whole touched rectangle, so a window's caller reads `Row` and
+does not flush. `Row` refuses a `y` outside the window. Additive: a mask of its own is as before. It is for SharpAstro.Fonts' `SmoothRasterizer` over this sweep,
 whose scene entry point sets the coverage of a path's box on a canvas and touches nothing else.
 
 ## 4.6

@@ -141,7 +141,8 @@ public class PolygonRasterizerTests
     /// <summary>
     /// A mask can be a window onto the caller's array: a fill gathers into it as into a mask of its own, clipped to the
     /// window's edges, and every value outside the window stays as it was, through the fill and the flush that clears it.
-    /// The shape runs past every edge of the window, so the clipping is exercised on all four.
+    /// The shape runs past every edge of the window, so the rasterizer's clipping is exercised on all four; the mask's own
+    /// guards are driven directly by the next test.
     /// </summary>
     [Fact]
     public void AWindowMaskGathersOnlyIntoItsWindowOfTheCallersArray()
@@ -173,6 +174,47 @@ public class PolygonRasterizerTests
         Assert.Equal(picture.Length - width * height, CountOutside(picture));
 
         static int CountOutside(float[] values) => values.Count(v => v == outside);
+    }
+
+    /// <summary>
+    /// The mask's own guards, driven directly (a fill clips before it gets here): a span or pixel outside the window
+    /// writes nothing of the caller's picture around it.
+    /// </summary>
+    [Fact]
+    public void AWindowMaskNeverWritesOutsideItsWindowThroughMaxRowOrMaxPixel()
+    {
+        const int pictureWidth = 20, left = 5, top = 4, width = 6, height = 5;
+        var picture = new float[pictureWidth * 15];
+        Array.Fill(picture, 7f);
+        for (var y = 0; y < height; y++) Array.Clear(picture, (top + y) * pictureWidth + left, width);
+        var window = new CoverageMask(picture, top * pictureWidth + left, pictureWidth, width, height);
+
+        float[] ones = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+        window.MaxRow(2, -3, ones);          // starts left of the window
+        window.MaxRow(3, 2, ones);           // runs past the right edge
+        window.MaxRow(-1, 0, ones);
+        window.MaxRow(height, 0, ones);
+        window.MaxRow(1, width, ones);       // wholly right of it
+        window.MaxRow(1, -20, ones);         // wholly left of it
+        window.MaxPixel(-1, 1, 1f);
+        window.MaxPixel(width, 1, 1f);
+        window.MaxPixel(1, -1, 1f);
+        window.MaxPixel(1, height, 1f);
+
+        for (var y = 0; y < 15; y++)
+        {
+            for (var x = 0; x < pictureWidth; x++)
+            {
+                var inside = y >= top && y < top + height && x >= left && x < left + width;
+                if (!inside) Assert.Equal(7f, picture[y * pictureWidth + x]);
+            }
+        }
+        Assert.Equal(1f, picture[(top + 2) * pictureWidth + left]);
+        Assert.Equal(1f, picture[(top + 3) * pictureWidth + left + width - 1]);
+        Assert.Equal(0f, picture[(top + 3) * pictureWidth + left + 1]);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.Row(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.Row(height));
     }
 
     [Fact]
