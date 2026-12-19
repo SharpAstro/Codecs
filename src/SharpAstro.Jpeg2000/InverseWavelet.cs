@@ -792,9 +792,11 @@ internal static class InverseWavelet
     /// <summary>
     /// Columns per strip of the in-place vertical pass (cut 7): a strip is gathered into a small temporary of
     /// rows this wide, filtered, and written back. A multiple of <see cref="Vector{T}.Count"/> so a strip is
-    /// whole vectors (the last strip of a level may be narrower).
+    /// whole vectors (the last strip of a level may be narrower). 32 floats: measured 8, 16, 32 and 64 on the IA scan
+    /// (full size, 3 alternating pairs, whole decode): 8 is 191-196 ms, 16 162-174, 32 159-171, 64 162-174, so 32 by a
+    /// hair; roadmap/jpx.md "Reconstruct in place" has the table.
     /// </summary>
-    internal static readonly int StripWidth = Math.Max(16, Vector<float>.Count);
+    internal static readonly int StripWidth = Math.Max(32, Vector<float>.Count);
 
     /// <summary>
     /// Cut 7 (Codecs #127): reconstructs a 9/7 tile-component in place. <paramref name="plane"/> is one array at the
