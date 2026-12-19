@@ -13,19 +13,10 @@ public class Jpeg2000MallatLayoutTests
 {
     private static string Fixtures(string folder) => Path.Combine(AppContext.BaseDirectory, "Fixtures", folder);
 
-    public static IEnumerable<TheoryDataRow<string, string>> FixtureFiles()
-    {
-        foreach (var folder in new[] { "jpeg2000", "jpeg2000-lossy", "jpeg2000-raw" })
-        {
-            var directory = Fixtures(folder);
-            if (!Directory.Exists(directory)) continue;
-            foreach (var file in Directory.EnumerateFiles(directory).Order())
-            {
-                var extension = Path.GetExtension(file);
-                if (extension is ".j2k" or ".jp2") yield return new(folder, Path.GetFileName(file));
-            }
-        }
-    }
+    public static IEnumerable<TheoryDataRow<string, string>> FixtureFiles() =>
+        Jpeg2000FixtureFiles.In("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw")
+            .Where(file => Path.GetExtension(file.Name) is ".j2k" or ".jp2")
+            .Select(file => new TheoryDataRow<string, string>(file.Folder, file.Name));
 
     [Theory]
     [MemberData(nameof(FixtureFiles))]

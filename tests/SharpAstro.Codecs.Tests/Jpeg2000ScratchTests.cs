@@ -20,14 +20,12 @@ public sealed class Jpeg2000ScratchTests
 
     private static byte[] Read(string fixture) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));
 
-    /// <summary>Every fixture of both folders, in a fixed order: many are 64 x 64, so a reused array is common.</summary>
+    /// <summary>
+    /// Every fixture of both folders that <see cref="Jpeg2000FixtureFiles"/> walks, in a fixed order: many are 64 x 64, so
+    /// a reused array is common.
+    /// </summary>
     private static string[] AllFixtures() =>
-        new[] { "jpeg2000", "jpeg2000-lossy" }
-            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", folder))
-                .Where(path => Path.GetExtension(path) is ".j2k" or ".jp2" or ".jpx")
-                .Select(path => Path.Combine(folder, Path.GetFileName(path))))
-            .Order(StringComparer.Ordinal)
-            .ToArray();
+        Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy").Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
     public void EveryDecodeThroughOneScratch_IsTheDecodeWithoutIt()

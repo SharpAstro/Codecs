@@ -14,19 +14,7 @@ public sealed class Jpeg2000RasterTests
 {
     private static readonly string[] Folders = ["jpeg2000", "jpeg2000-lossy", "jpeg2000-raw"];
 
-    public static TheoryData<string> Fixtures()
-    {
-        var data = new TheoryData<string>();
-        foreach (var folder in Folders)
-        {
-            foreach (var path in Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", folder)))
-            {
-                if (Path.GetExtension(path) is ".j2k" or ".jp2" or ".jpx") data.Add(Path.Combine(folder, Path.GetFileName(path)));
-            }
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Fixtures() => new(Jpeg2000FixtureFiles.Paths(Folders));
 
     private static byte[] Read(string fixture) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));
 

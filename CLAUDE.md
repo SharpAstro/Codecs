@@ -807,6 +807,9 @@ written once, no second array). Rules that hold for all of them:
   four-component float pass with a colour transform pending.
 - **`tests/mutation/lists/jpeg2000-pixels.py`** holds the pixel passes' deliberate bugs (14 entries); run two or three
   locally with `--only`, the whole list in CI's `Mutation check`.
+- **A test that walks the JPEG 2000 fixture folders takes `Jpeg2000FixtureFiles`**, which leaves out the full-size
+  Internet Archive scan (`ia-addresssettingfo01miss-p1-large.jp2`, 10 Mpx): in the walks it was 14 of 948 rows and about
+  half the JPEG 2000 tests' time and most of their memory. `Jpeg2000InternetArchiveScanTests` decodes it on its own.
 - **The facade's `TryDecode` has no scratch overload** and no reduce: `ToRaster(data, reduce)` is internal for the tests
   and the benchmark.
 
