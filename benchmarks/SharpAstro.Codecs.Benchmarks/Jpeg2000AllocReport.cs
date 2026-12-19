@@ -23,6 +23,8 @@ internal static class Jpeg2000AllocReport
 
     public static int Run(string[] args)
     {
+        Jpeg2000DecodeReport.ApplyLevel(args);
+        if (args.Any(a => a == "--six" || a.StartsWith("--six=", StringComparison.Ordinal))) return Jpeg2000SixImageReport.Run(args);
         var scanPath = Jpeg2000DecodeReport.PathOf("full");
         if (!File.Exists(scanPath)) { Console.Error.WriteLine($"{scanPath} not found"); return 1; }
         var scan = File.ReadAllBytes(scanPath);

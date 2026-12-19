@@ -25,14 +25,27 @@ internal static partial class Jpeg2000DecodeReport
         return Path.Combine(AppContext.BaseDirectory, "jpeg2000", file);
     }
 
+    /// <summary>
+    /// <c>--level=N</c>: sets InverseWavelet.LevelOverride (a thread-static, so on this thread, which does the decoding) to
+    /// compare a cut with the newest (6 is the cut before the in-place one). Report-only.
+    /// </summary>
+    public static void ApplyLevel(string[] args)
+    {
+        foreach (var a in args)
+            if (a.StartsWith("--level=", StringComparison.Ordinal))
+                InverseWavelet.LevelOverride = int.Parse(a["--level=".Length..], CultureInfo.InvariantCulture);
+    }
+
     public static int Run(string[] args)
     {
+        ApplyLevel(args);
         var runs = 5;
         foreach (var a in args)
             if (a.StartsWith("--runs=", StringComparison.Ordinal)) runs = Math.Max(1, int.Parse(a["--runs=".Length..], CultureInfo.InvariantCulture));
 
         var opj = ResolveOpjDecompress(out var opjWhy);
         Console.WriteLine($"JPEG 2000 decode, median of {runs} warm runs; {Environment.OSVersion.VersionString}, {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}, {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}, {Environment.ProcessorCount} logical processors");
+        Console.WriteLine($"InverseWavelet level: {(InverseWavelet.LevelOverride is { } lv ? lv.ToString() : "default")}");
         Console.WriteLine($"OpenJPEG: {(opj is null ? "n/a (" + opjWhy + ")" : opj)}");
         Console.WriteLine();
         Console.WriteLine($"{"image",-6} {"reduce",6} {"size",11} {"ours ms",9} {"alloc MB",9} {"LOH MB",8} {"opj ms",9}  opj basis");
