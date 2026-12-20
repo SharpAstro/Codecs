@@ -6,7 +6,7 @@ namespace SharpAstro.Codecs.Tests;
 /// <summary>
 /// <see cref="MallatLayout"/>: the decoded bands of a tile-component, placed in one plane at the decoded
 /// resolution, must cover every cell of that plane exactly once and nothing outside it. That is what lets a
-/// reconstruction work in place later, so it is checked on every fixture at reductions 0 to 2 and on
+/// reconstruction work in place later, so it is checked on every fixture but the full-size scan at reductions 0 to 2 and on
 /// geometries at even and odd origins, which the fixtures (all at the origin) cannot reach.
 /// </summary>
 public class Jpeg2000MallatLayoutTests
