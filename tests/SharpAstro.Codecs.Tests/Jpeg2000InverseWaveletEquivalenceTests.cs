@@ -240,9 +240,10 @@ public class Jpeg2000InverseWaveletEquivalenceTests
 
     /// <summary>
     /// A row mapping that is not a permutation (a low half of one row under a level of four) is refused by both cycle
-    /// walks, where unchecked the second walk goes round another cycle for ever.
+    /// walks, where unchecked the second walk goes round another cycle for ever. The timeout makes a dropped guard a
+    /// failure rather than a spinning core.
     /// </summary>
-    [Theory]
+    [Theory(Timeout = 60_000)]
     [InlineData(true)]
     [InlineData(false)]
     public void ARowMappingThatIsNotAPermutation_IsRefusedByTheCycleWalks(bool inPlace) =>
