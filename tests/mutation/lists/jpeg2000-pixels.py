@@ -37,8 +37,11 @@ M = [
   'output[o] = Level((float)Math.Truncate(p0[i]), shift, maximum);\n            output[o + 1] = Level((float)Math.Truncate(p1[i]), shift, maximum);\n            output[o + 2] = Level((float)Math.Truncate(p2[i]), shift, maximum);\n            output[o + 3] = Level((float)Math.Truncate(p3[i]), shift, maximum);\n        }\n    }\n\n    internal static void CmykFromIntegers'),
  ('raster: the + max / 2 is left out of the 8-bit scale', R, 'codecs',
   '(level * 255 + maximum / 2) / maximum', '(level * 255) / maximum'),
- ('raster: 16-bit samples are sent through the scale', R, 'codecs',
-  'depth == 16 ? level : (level * 65535L', 'false ? level : (level * 65535L'),
+ # Not 'every depth goes through the scale': at 16 bits it is (level * 65535 + 32767) / 65535, which is level for every
+ # level 0..65535, so that bug changes no sample and no test can see it (it was MISSED). What the test of the depth
+ # decides is which samples skip the scale; taking 9 to 15 bits for 16 sends them out unscaled.
+ ('raster: samples of 9 to 15 bits are taken for 16-bit and left unscaled', R, 'codecs',
+  'depth == 16 ? level : (level * 65535L', 'depth > 8 ? level : (level * 65535L'),
  ('raster: red and green swapped in the pending-ICT pass', R, 'codecs',
   'Put(bytes, words, wide, depth, maximum, i * 3, PixelLevel.Level(red, shift, maximum));\n                Put(bytes, words, wide, depth, maximum, i * 3 + 1, PixelLevel.Level(green, shift, maximum));',
   'Put(bytes, words, wide, depth, maximum, i * 3, PixelLevel.Level(green, shift, maximum));\n                Put(bytes, words, wide, depth, maximum, i * 3 + 1, PixelLevel.Level(red, shift, maximum));'),
