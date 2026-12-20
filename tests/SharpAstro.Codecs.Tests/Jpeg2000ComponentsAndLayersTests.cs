@@ -63,7 +63,7 @@ public class Jpeg2000ComponentsAndLayersTests
         decoded.Width.ShouldBe(expected.Width);
         decoded.Height.ShouldBe(expected.Height);
         decoded.Components.ShouldBe(expected.Components);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
     }
 
     /// <summary>
@@ -93,7 +93,7 @@ public class Jpeg2000ComponentsAndLayersTests
         Should.Throw<InvalidOperationException>(() => decoded.ToGray8());
 
         var source = Pnm.Read(Jpeg2000FixtureTests.SourceRaster("rgb-struct64"));
-        decoded.To8Bit().ShouldBe(source.Samples.Select(s => (byte)s).ToArray());
+        decoded.To8Bit().ShouldEqualSamples(source.Samples.Select(s => (byte)s).ToArray());
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ public class Jpeg2000ComponentsAndLayersTests
         var patched = InsertBeforeFirstSot(bytes, Segment(0x53, coc), Segment(0x5D, qcc));
         var expected = Pnm.Read(Jpeg2000FixtureTests.SourceRaster("rgb-struct64"));
 
-        Jpeg2000Decoder.Decode(patched).Samples.ShouldBe(expected.Samples);
+        Jpeg2000Decoder.Decode(patched).Samples.ShouldEqualSamples(expected.Samples);
     }
 
     /// <summary>
@@ -138,8 +138,8 @@ public class Jpeg2000ComponentsAndLayersTests
         var expected = Pnm.Read(Jpeg2000FixtureTests.SourceRaster("rgb-nomct-struct64")).Samples;
         var decoded = Jpeg2000Decoder.Decode(patched).Samples;
 
-        Plane(decoded, 0).ShouldBe(Plane(expected, 0));
-        Plane(decoded, 1).ShouldBe(Plane(expected, 1));
+        Plane(decoded, 0).ShouldEqualSamples(Plane(expected, 0));
+        Plane(decoded, 1).ShouldEqualSamples(Plane(expected, 1));
         Plane(decoded, 2).ShouldNotBe(Plane(expected, 2));
     }
 

@@ -810,6 +810,11 @@ written once, no second array). Rules that hold for all of them:
 - **A test that walks the JPEG 2000 fixture folders takes `Jpeg2000FixtureFiles`**, which leaves out the full-size
   Internet Archive scan (`ia-addresssettingfo01miss-p1-large.jp2`, 10 Mpx): in the walks it was 14 of 948 rows and about
   half the JPEG 2000 tests' time and most of their memory. `Jpeg2000InternetArchiveScanTests` decodes it on its own.
+- **A decoded image's samples are compared with `ShouldEqualSamples` (`SampleAssertions`), never Shouldly's `ShouldBe` on
+  the array**: `ShouldBe` writes both arrays whole into the failure message, so one bug that broke the 9/7 RGB path
+  took a mutation run's vstest.console to 4 GB. **An allocation bound on two readings takes `AllocationReadings.Least`**
+  of each: `ArrayPool.Shared` trims on a gen 2 collection another test causes, and one reading then fails by the pool's
+  doing.
 - **The facade's `TryDecode` has no scratch overload** and no reduce: `ToRaster(data, reduce)` is internal for the tests
   and the benchmark.
 

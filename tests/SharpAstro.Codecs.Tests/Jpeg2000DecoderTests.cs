@@ -38,7 +38,7 @@ public class Jpeg2000DecoderTests
         decoded.Height.ShouldBe(expected.Height);
         decoded.Components.ShouldBe(expected.Components);
         decoded.BitDepth.ShouldBe(BitOperations.Log2((uint)expected.MaxValue) + 1);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
     }
 
     /// <summary>

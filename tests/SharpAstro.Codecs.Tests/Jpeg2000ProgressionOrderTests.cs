@@ -84,7 +84,7 @@ public class Jpeg2000ProgressionOrderTests
 
         decoded.Width.ShouldBe(expected.Width);
         decoded.Height.ShouldBe(expected.Height);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
     }
 
     [Theory]

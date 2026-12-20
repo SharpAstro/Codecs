@@ -46,7 +46,7 @@ public sealed class Jpeg2000Gray8Tests
 
             direct.ShouldNotBeNull($"{fixture} at reduce {reduce}");
             (direct.Width, direct.Height).ShouldBe((samples.Width, samples.Height));
-            direct.Gray.ShouldBe(AsBytes(samples), $"{fixture} at reduce {reduce}");
+            direct.Gray.ShouldEqualSamples(AsBytes(samples), $"{fixture} at reduce {reduce}");
         }
     }
 
@@ -70,7 +70,7 @@ public sealed class Jpeg2000Gray8Tests
 
                 kept.ShouldNotBeNull($"{fixture} at reduce {reduce}, round {round}");
                 (kept.Width, kept.Height).ShouldBe((plain.Width, plain.Height));
-                kept.Gray.ShouldBe(plain.Gray, $"{fixture} at reduce {reduce}, round {round}");
+                kept.Gray.ShouldEqualSamples(plain.Gray, $"{fixture} at reduce {reduce}, round {round}");
             }
         }
     }
@@ -89,7 +89,7 @@ public sealed class Jpeg2000Gray8Tests
             var actual = new byte[length];
             Jpeg2000Decoder.WriteGray8(new Jpeg2000Decoder.Planes(new int[1][], [plane], bounds, 8, false), actual);
 
-            actual.ShouldBe(AsBytes(expected), $"length {length}");
+            actual.ShouldEqualSamples(AsBytes(expected), $"length {length}");
         }
     }
 
@@ -114,7 +114,7 @@ public sealed class Jpeg2000Gray8Tests
             var actual = new byte[length];
             Jpeg2000Decoder.WriteGray8(new Jpeg2000Decoder.Planes([plane], new float[1][], bounds, 8, false), actual);
 
-            actual.ShouldBe(AsBytes(expected), $"length {length}");
+            actual.ShouldEqualSamples(AsBytes(expected), $"length {length}");
         }
     }
 
@@ -132,7 +132,7 @@ public sealed class Jpeg2000Gray8Tests
         var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeGray8(data, 0));
 
         direct.ShouldNotBeNull();
-        direct.Gray.ShouldBe(bytes);
+        direct.Gray.ShouldEqualSamples(bytes);
         // The interleaved ushort[] is two bytes a pixel, and the byte conversion of it is another array. The slack
         // covers the few dozen bytes of object headers and records that differ between the two paths: with none, the
         // bound is met or missed by the header sizes alone (measured misses: 16 and 456 bytes at 64x64, so 1 KB).

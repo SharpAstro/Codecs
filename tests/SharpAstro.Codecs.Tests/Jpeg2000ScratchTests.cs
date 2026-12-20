@@ -52,11 +52,11 @@ public sealed class Jpeg2000ScratchTests
                     }
 
                     var samples = Jpeg2000Decoder.Decode(data, reduce, scratch);
-                    samples.Samples.ShouldBe(expected.Samples, $"{fixture} at reduce {reduce}, pass {pass}");
+                    samples.Samples.ShouldEqualSamples(expected.Samples, $"{fixture} at reduce {reduce}, pass {pass}");
 
                     var direct = Jpeg2000Decoder.DecodeRgba8(data, reduce);
                     var reused = Jpeg2000Decoder.DecodeRgba8(data, reduce, scratch);
-                    (reused?.Rgba).ShouldBe(direct?.Rgba, $"{fixture} at reduce {reduce}, pass {pass}");
+                    (reused?.Rgba).ShouldEqualSamples(direct?.Rgba, $"{fixture} at reduce {reduce}, pass {pass}");
                     decodes++;
                 }
             }
@@ -85,7 +85,7 @@ public sealed class Jpeg2000ScratchTests
 
         fresh.ShouldNotBeNull();
         repeat.ShouldNotBeNull();
-        repeat.Rgba.ShouldBe(fresh.Rgba);
+        repeat.Rgba.ShouldEqualSamples(fresh.Rgba);
 
         // What is left is the RGBA it returns and the small things (headers, packets, code-block state): no plane.
         var rgbaBytes = (long)fresh.Rgba.Length;
@@ -112,7 +112,7 @@ public sealed class Jpeg2000ScratchTests
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         reused.ShouldNotBeNull();
-        reused.Rgba.ShouldBe(fresh.Rgba);
+        reused.Rgba.ShouldEqualSamples(fresh.Rgba);
         var planeBytes = (long)fresh.Width * fresh.Height * sizeof(float);
         allocated.ShouldBeLessThan(fresh.Rgba.Length + planeBytes / 2, $"{allocated:N0} bytes");
     }
