@@ -86,8 +86,8 @@ def run(kind, show=False):
     """(verdict, detail, skipped) of one build and test run. With `show`, failing tests' messages are printed.
 
     The build and the tests are two commands. As one `dotnet test`, MSBuild's worker processes (15 of them, about
-    0.8 GB, measured on a 4-core machine) stayed alive through the whole test run, beside a test host that takes 1 to
-    4 GB on the JPEG 2000 tests; built with -nodeReuse:false they exit with the build. The restore is done once a run,
+    0.8 GB, measured on a 4-core machine) stayed alive through the whole test run, beside a test host that took 2 GB
+    on the JPEG 2000 tests; built with -nodeReuse:false they exit with the build. The restore is done once a run,
     not once a bug: it was half of a build that had nothing to compile (19 s of 38).
     """
     project, test_filter = TESTS[kind][1:]

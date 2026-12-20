@@ -808,8 +808,9 @@ written once, no second array). Rules that hold for all of them:
 - **`tests/mutation/lists/jpeg2000-pixels.py`** holds the pixel passes' deliberate bugs (14 entries); run two or three
   locally with `--only`, the whole list in CI's `Mutation check`.
 - **A test that walks the JPEG 2000 fixture folders takes `Jpeg2000FixtureFiles`**, which leaves out the full-size
-  Internet Archive scan (`ia-addresssettingfo01miss-p1-large.jp2`, 10 Mpx): in the walks it was 14 of 948 rows and about
-  half the JPEG 2000 tests' time and most of their memory. `Jpeg2000InternetArchiveScanTests` decodes it on its own.
+  Internet Archive scan (`ia-addresssettingfo01miss-p1-large.jp2`, 10 Mpx): in the walks it was 14 of 948 rows and most
+  of the JPEG 2000 tests' time and memory (31 s and a 2.0 GB test host with it, 6 s and 0.6 GB without).
+  `Jpeg2000InternetArchiveScanTests` decodes it on its own.
 - **A decoded image's samples are compared with `ShouldEqualSamples` (`SampleAssertions`), never Shouldly's `ShouldBe` on
   the array**: `ShouldBe` writes both arrays whole into the failure message, so one bug that broke the 9/7 RGB path
   took a mutation run's vstest.console to 4 GB. **An allocation bound on two readings takes `AllocationReadings.Least`**
