@@ -52,7 +52,7 @@ public sealed class Jpeg2000Rgba8Tests
         var now = new byte[before.Length];
 
         Jpeg2000ImageDecoder.TryDecodeIntoRgba8(data, now).ShouldBeTrue(fixture);
-        now.ShouldBe(before, fixture);
+        now.ShouldEqualSamples(before, fixture);
         Jpeg2000ImageDecoder.TryDecodeIntoRgba8(data, new byte[before.Length - 1]).ShouldBeFalse(fixture);
     }
 
