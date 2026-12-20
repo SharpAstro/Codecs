@@ -36,7 +36,7 @@ public sealed class Jpeg2000Rgba8Tests
 
             direct.ShouldNotBeNull($"{fixture} at reduce {reduce}");
             (direct.Width, direct.Height).ShouldBe((samples.Width, samples.Height));
-            direct.Rgba.ShouldBe(Widened(samples), $"{fixture} at reduce {reduce}");
+            direct.Rgba.ShouldEqualSamples(Widened(samples), $"{fixture} at reduce {reduce}");
         }
     }
 
@@ -67,7 +67,7 @@ public sealed class Jpeg2000Rgba8Tests
         try { fresh = Jpeg2000Decoder.Decode(data); }
         finally { InverseWavelet.LevelOverride = null; }
 
-        reused.Samples.ShouldBe(fresh.Samples, fixture);
+        reused.Samples.ShouldEqualSamples(fresh.Samples, fixture);
     }
 
     [Theory]
@@ -92,7 +92,7 @@ public sealed class Jpeg2000Rgba8Tests
             Jpeg2000Decoder.WriteRgba8(
                 new Jpeg2000Decoder.Planes(new int[components][], reals, bounds, 8, ict && components == 3), actual);
 
-            actual.ShouldBe(Widened(expected), $"length {length}");
+            actual.ShouldEqualSamples(Widened(expected), $"length {length}");
         }
     }
 
@@ -113,7 +113,7 @@ public sealed class Jpeg2000Rgba8Tests
             var actual = new byte[length * 4];
             Jpeg2000Decoder.WriteRgba8(new Jpeg2000Decoder.Planes(integers, new float[components][], bounds, 8, false), actual);
 
-            actual.ShouldBe(Widened(expected), $"length {length}");
+            actual.ShouldEqualSamples(Widened(expected), $"length {length}");
         }
     }
 
@@ -130,7 +130,7 @@ public sealed class Jpeg2000Rgba8Tests
         var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeRgba8(data, 0));
 
         direct.ShouldNotBeNull();
-        direct.Rgba.ShouldBe(widened);
+        direct.Rgba.ShouldEqualSamples(widened);
         // 16 KB of slack: the records of the two paths (cut 7's per-component row temporaries among them) differ by a few KB.
         (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo((long)samples.Samples.Length * sizeof(ushort) - 16384);
     }

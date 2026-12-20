@@ -29,7 +29,7 @@ public sealed class Jpeg2000RasterTests
         actual.ShouldNotBeNull(what);
         (actual.Width, actual.Height, actual.Channels, actual.SampleFormat).ShouldBe(
             (expected.Width, expected.Height, expected.Channels, expected.SampleFormat), what);
-        actual.Pixels.ToArray().ShouldBe(expected.Pixels.ToArray(), what);
+        actual.Pixels.ToArray().ShouldEqualSamples(expected.Pixels.ToArray(), what);
         actual.IccProfile.ToArray().ShouldBe(expected.IccProfile.ToArray(), what);
     }
 
@@ -107,7 +107,7 @@ public sealed class Jpeg2000RasterTests
             expected.ShouldNotBeNull();
             var actual = Jpeg2000Decoder.RasterPixels(
                 new Jpeg2000Decoder.Planes(integers, reals, bounds, depth, ict));
-            actual.ShouldBe(expected.Pixels.ToArray(), $"depth {depth}, {components} components, floats {floats}, ict {ict}, length {length}");
+            actual.ShouldEqualSamples(expected.Pixels.ToArray(), $"depth {depth}, {components} components, floats {floats}, ict {ict}, length {length}");
         }
     }
 

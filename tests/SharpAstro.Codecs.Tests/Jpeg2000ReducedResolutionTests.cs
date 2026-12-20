@@ -44,7 +44,7 @@ public class Jpeg2000ReducedResolutionTests
 
         decoded.Width.ShouldBe(expected.Width);
         decoded.Height.ShouldBe(expected.Height);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
     }
 
     /// <summary>
@@ -104,11 +104,11 @@ public class Jpeg2000ReducedResolutionTests
         // No decomposition at all: there is only the full image.
         var flat = Jpeg2000Decoder.Decode(Fixture("nodwt-struct32"), 4);
         flat.Width.ShouldBe(32);
-        flat.Samples.ShouldBe(Jpeg2000Decoder.Decode(Fixture("nodwt-struct32")).Samples);
+        flat.Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(Fixture("nodwt-struct32")).Samples);
 
         // Two levels: a reduction of 9 is a reduction of 2.
         Jpeg2000Decoder.Decode(Fixture("odd37x23"), 9).Samples
-            .ShouldBe(Jpeg2000Decoder.Decode(Fixture("odd37x23"), 2).Samples);
+            .ShouldEqualSamples(Jpeg2000Decoder.Decode(Fixture("odd37x23"), 2).Samples);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class Jpeg2000ReducedResolutionTests
         overwritten.ShouldBeGreaterThan(0, "the finest level carried no coded data, so this proves nothing");
         Jpeg2000Decoder.Decode(corrupted).Samples.ShouldNotBe(Jpeg2000Decoder.Decode(bytes).Samples);
 
-        Jpeg2000Decoder.Decode(corrupted, 1).Samples.ShouldBe(Jpeg2000Decoder.Decode(bytes, 1).Samples);
+        Jpeg2000Decoder.Decode(corrupted, 1).Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(bytes, 1).Samples);
     }
 
     /// <summary>

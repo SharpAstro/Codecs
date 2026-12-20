@@ -39,7 +39,7 @@ public class Jpeg2000Jp2Tests
 
         var decoded = Jpeg2000Decoder.Decode(bytes);
         decoded.Components.ShouldBe(expected.Components);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
         decoded.Colour.ShouldNotBeNull();
         decoded.Colour.Method.ShouldBe(1);
         decoded.Colour.EnumeratedColourSpace.ShouldBe(colour);
@@ -62,7 +62,7 @@ public class Jpeg2000Jp2Tests
         var codestream = Codestream("rgb-struct64");
         var wrapped = Jp2(Header(ImageHeader(), EnumeratedColour(16)), Box("jp2c", codestream));
 
-        Jpeg2000Decoder.Decode(wrapped).Samples.ShouldBe(Jpeg2000Decoder.Decode(codestream).Samples);
+        Jpeg2000Decoder.Decode(wrapped).Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(codestream).Samples);
     }
 
     /// <summary>A restricted ICC profile (method 2) comes back as its bytes, unread.</summary>
@@ -123,11 +123,11 @@ public class Jpeg2000Jp2Tests
 
         byte[] extended = [0, 0, 0, 1, .. "jp2c"u8, .. BigEndian64(16 + codestream.Length), .. codestream];
         Jpeg2000Decoder.Decode(Jp2(Header(ImageHeader(), EnumeratedColour(16)), extended))
-            .Samples.ShouldBe(expected);
+            .Samples.ShouldEqualSamples(expected);
 
         byte[] open = [0, 0, 0, 0, .. "jp2c"u8, .. codestream];
         Jpeg2000Decoder.Decode(Jp2(Header(ImageHeader(), EnumeratedColour(16)), open))
-            .Samples.ShouldBe(expected);
+            .Samples.ShouldEqualSamples(expected);
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ public class Jpeg2000Jp2Tests
         Jpeg2000Decoder.IsJp2(bytes).ShouldBeTrue();
         var decoded = Jpeg2000Decoder.Decode(bytes);
         decoded.Components.ShouldBe(expected.Components);
-        decoded.Samples.ShouldBe(expected.Samples);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
         decoded.Colour.ShouldNotBeNull();
         decoded.Colour.EnumeratedColourSpace.ShouldBe(colour);
 

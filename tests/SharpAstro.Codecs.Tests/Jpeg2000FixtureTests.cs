@@ -111,7 +111,7 @@ public class Jpeg2000FixtureTests
         actual.Height.ShouldBe(expected.Height);
         actual.Components.ShouldBe(expected.Components);
         actual.MaxValue.ShouldBe(expected.MaxValue);
-        actual.Samples.ShouldBe(expected.Samples);
+        actual.Samples.ShouldEqualSamples(expected.Samples);
     }
 
     /// <summary>

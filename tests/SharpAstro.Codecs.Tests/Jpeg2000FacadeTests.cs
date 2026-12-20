@@ -57,7 +57,7 @@ public class Jpeg2000FacadeTests
 
         image.Channels.ShouldBe(expected.Components);
         image.SampleFormat.ShouldBe(SampleFormat.UInt8);
-        image.Pixels.ToArray().ShouldBe(expected.Samples.Select(s => (byte)s).ToArray());
+        image.Pixels.ToArray().ShouldEqualSamples(expected.Samples.Select(s => (byte)s).ToArray());
         image.ColorEncoding.ShouldBe(ColorEncoding.AssumedSrgb);
     }
 

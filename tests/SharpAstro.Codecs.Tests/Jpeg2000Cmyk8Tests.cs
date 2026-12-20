@@ -46,7 +46,7 @@ public sealed class Jpeg2000Cmyk8Tests
 
             direct.ShouldNotBeNull($"{fixture} at reduce {reduce}");
             (direct.Width, direct.Height).ShouldBe((samples.Width, samples.Height));
-            direct.Cmyk.ShouldBe(AsBytes(samples), $"{fixture} at reduce {reduce}");
+            direct.Cmyk.ShouldEqualSamples(AsBytes(samples), $"{fixture} at reduce {reduce}");
         }
     }
 
@@ -78,7 +78,7 @@ public sealed class Jpeg2000Cmyk8Tests
 
                 kept.ShouldNotBeNull($"{fixture} at reduce {reduce}, round {round}");
                 (kept.Width, kept.Height).ShouldBe((plain.Width, plain.Height));
-                kept.Cmyk.ShouldBe(plain.Cmyk, $"{fixture} at reduce {reduce}, round {round}");
+                kept.Cmyk.ShouldEqualSamples(plain.Cmyk, $"{fixture} at reduce {reduce}, round {round}");
             }
         }
     }
@@ -97,7 +97,7 @@ public sealed class Jpeg2000Cmyk8Tests
             var actual = new byte[length * 4];
             Jpeg2000Decoder.WriteCmyk8(new Jpeg2000Decoder.Planes(new int[4][], planes, bounds, 8, false), actual);
 
-            actual.ShouldBe(AsBytes(expected), $"length {length}");
+            actual.ShouldEqualSamples(AsBytes(expected), $"length {length}");
         }
     }
 
@@ -123,7 +123,7 @@ public sealed class Jpeg2000Cmyk8Tests
             var actual = new byte[length * 4];
             Jpeg2000Decoder.WriteCmyk8(new Jpeg2000Decoder.Planes(planes, new float[4][], bounds, 8, false), actual);
 
-            actual.ShouldBe(AsBytes(expected), $"length {length}");
+            actual.ShouldEqualSamples(AsBytes(expected), $"length {length}");
         }
     }
 
@@ -139,7 +139,7 @@ public sealed class Jpeg2000Cmyk8Tests
         var oneStep = AllocationReadings.Least(() => Jpeg2000Decoder.DecodeCmyk8(data, 0));
 
         direct.ShouldNotBeNull();
-        direct.Cmyk.ShouldBe(bytes);
+        direct.Cmyk.ShouldEqualSamples(bytes);
         // The interleaved ushort[] is eight bytes a pixel, and the byte conversion of it is another array. The slack
         // covers the few dozen bytes of object headers and records that differ between the two paths.
         (twoStep - oneStep).ShouldBeGreaterThanOrEqualTo(8L * samples.Width * samples.Height - 1024);
