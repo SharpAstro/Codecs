@@ -75,6 +75,11 @@ def dotnet(kind, args):
         kill_tree(p)
         p.communicate()   # returns now: nothing is left holding the pipes
         return None
+    except BaseException:
+        # An interrupt (or any other exit) must not leave the build or the spinning test host behind, as
+        # subprocess.run did not: kill the tree, then let it go on.
+        kill_tree(p)
+        raise
 
 
 def first_error(out):
@@ -108,7 +113,9 @@ def run(kind, show=False):
     if 'The specified inactivity time of' in out:
         # A test ran past HANG and VSTest stopped the host: the bug made it hang, which is caught.
         running = re.search(r'The tests? running when the crash occurred:\s*\n((?:[ \t]*\S[^\n]*\n?)+)', out)
-        return 'CAUGHT (hang)', ' '.join(running.group(1).split())[:300] if running else '', 0
+        detail = ' '.join(running.group(1).split()) if running else ''
+        detail = detail.split(' This test may, or may not')[0]   # VSTest's boilerplate after the test's name
+        return 'CAUGHT (hang)', detail[:300], 0
     m = re.search(r'(Failed|Passed)!\s+- Failed:\s+(\d+), Passed:\s+(\d+), Skipped:\s+(\d+)', out)
     if m is None:
         # Built, but the test run printed no summary: the test host died, or the filter matched nothing.

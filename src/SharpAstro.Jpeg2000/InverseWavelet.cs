@@ -1311,6 +1311,22 @@ internal static class InverseWavelet
         return plane;
     }
 
+    /// <summary>
+    /// Runs the two cycle walks over bounds and <paramref name="lowHeight"/> that do not describe one level, so the
+    /// row mapping is not a permutation: each must throw <see cref="InvalidOperationException"/> where it would
+    /// have gone round another cycle for ever. <paramref name="inPlace"/> selects <see cref="RowsInPlace97"/>.
+    /// </summary>
+    internal static void WalkNonPermutationForTests(bool inPlace, int width, int height, int lowHeight)
+    {
+        var bounds = new Rect(0, 0, width, height);
+        var below = new Rect(0, 0, Math.Max(1, width / 2), lowHeight);
+        var plane = new float[width * height];
+        if (inPlace)
+            RowsInPlace97(plane, width, bounds, below, new float[width + 2 * IrreversibleMargin], new float[width], new bool[height]);
+        else
+            PermuteRowsToNatural(plane, width, bounds, below, new float[width], new bool[height]);
+    }
+
     /// <summary>The 5/3 counterpart of <see cref="VerticalStrips97ForTests"/>.</summary>
     internal static int[] VerticalStrips53ForTests(int[] natural, int width, int height, int y0)
     {

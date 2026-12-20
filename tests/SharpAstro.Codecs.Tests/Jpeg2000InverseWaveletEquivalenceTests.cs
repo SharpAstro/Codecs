@@ -238,6 +238,16 @@ public class Jpeg2000InverseWaveletEquivalenceTests
 
     public static TheoryData<string> AllFixtures() => new(Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw"));
 
+    /// <summary>
+    /// A row mapping that is not a permutation (a low half of one row under a level of four) is refused by both cycle
+    /// walks, where unchecked the second walk goes round another cycle for ever.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARowMappingThatIsNotAPermutation_IsRefusedByTheCycleWalks(bool inPlace) =>
+        Should.Throw<InvalidOperationException>(() => InverseWavelet.WalkNonPermutationForTests(inPlace, 4, 4, 1));
+
     private static T? AtLevel<T>(int level, Func<T?> decode)
     {
         InverseWavelet.LevelOverride = level;
@@ -246,7 +256,7 @@ public class Jpeg2000InverseWaveletEquivalenceTests
     }
 
     /// <summary>
-    /// Cut 7 against cut 6 (separate band arrays and a spare): every fixture of all three folders, at reduce 0 to 2,
+    /// Cut 7 against cut 6 (separate band arrays and a spare): every fixture but the full-size scan (<see cref="Jpeg2000FixtureFiles"/>), at reduce 0 to 2,
     /// gives the same samples through Decode (or the same refusal) and the same RGBA through DecodeRgba8.
     /// </summary>
     [Theory]

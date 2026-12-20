@@ -7,7 +7,7 @@ namespace SharpAstro.Codecs.Tests;
 /// <summary>
 /// <see cref="Jpeg2000Decoder.DecodeGray8(ReadOnlySpan{byte}, int)"/> writes one byte a pixel straight from the
 /// wavelet's plane. Held here against what it replaces, <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int)"/>'s
-/// samples as bytes, on every fixture at three reductions with and without a scratch; its pixel pass against
+/// samples as bytes, on every fixture but the full-size scan at three reductions with and without a scratch; its pixel pass against
 /// <see cref="Jpeg2000Decoder.LevelShift"/> on planes built to hit ties, rails, vector tails and a longer plane; and
 /// its allocations against Decode's.
 /// </summary>

@@ -7,7 +7,7 @@ namespace SharpAstro.Codecs.Tests;
 /// <summary>
 /// <see cref="Jpeg2000Decoder.DecodeRgba8"/> writes RGBA straight from the wavelet's planes. Held here against what
 /// it replaces, <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int)"/>'s samples widened to RGBA, byte for
-/// byte, on every fixture at three reductions; its pixel pass against the colour transform and level shift on planes
+/// byte, on every fixture but the full-size scan at three reductions; its pixel pass against the colour transform and level shift on planes
 /// built to hit ties, rails and vector tails; and its allocations against Decode's.
 /// </summary>
 public sealed class Jpeg2000Rgba8Tests

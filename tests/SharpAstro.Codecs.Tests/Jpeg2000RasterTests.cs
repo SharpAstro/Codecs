@@ -7,7 +7,7 @@ namespace SharpAstro.Codecs.Tests;
 /// <summary>
 /// The facade's raster, built straight from the wavelet's planes (<c>Jpeg2000ImageDecoder.ToRaster</c>), against the
 /// conversion of <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int)"/>'s interleaved samples it replaces
-/// (<c>ToRasterFromSamples</c>, kept unchanged as the reference): every fixture at three reductions, the pixel pass on
+/// (<c>ToRasterFromSamples</c>, kept unchanged as the reference): every fixture but the full-size scan at three reductions, the pixel pass on
 /// planes built at every depth, and the allocation it saves.
 /// </summary>
 public sealed class Jpeg2000RasterTests
