@@ -152,6 +152,19 @@ public class CoverageMaskBandTests
         Assert.Equal(before, image.Pixels);
     }
 
+    [Fact]
+    public void AFillSweepsOnlyTheRowsTheWindowHolds()
+    {
+        // The shape covers rows -1000 to 3000. Rows outside the window are dropped by MaxRow anyway, so only the
+        // count of rows walked shows that the sweep skips them.
+        var mask = new CoverageMask(Width, 16, 32);
+        var rasterizer = new PolygonRasterizer();
+        rasterizer.FillInto(mask, [4, -1000, 40, -1000, 40, 3000, 4, 3000], [], evenOdd: false);
+
+        Assert.Equal(16, rasterizer.RowsSwept);
+        Assert.Equal(1f, mask.Row(32)[10]);
+    }
+
     [Theory]
     [InlineData(int.MinValue)]
     [InlineData(-1)]

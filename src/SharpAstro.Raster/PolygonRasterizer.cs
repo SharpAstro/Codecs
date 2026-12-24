@@ -59,6 +59,12 @@ public sealed class PolygonRasterizer
     private float[] _coverage = [];
 
     /// <summary>
+    /// The pixel rows the last <see cref="FillInto"/> walked. For tests: skipping the rows a mask does not hold
+    /// changes no pixel, only the work done, so nothing else can see it.
+    /// </summary>
+    internal int RowsSwept { get; private set; }
+
+    /// <summary>
     /// Gathers coverage for <paramref name="points"/> (flat x,y pairs, already in device pixels)
     /// into <paramref name="target"/>. Each contour is implicitly closed. The caller composites,
     /// which is what lets a stroke union many overlapping quads before painting once.
@@ -71,6 +77,7 @@ public sealed class PolygonRasterizer
     {
         ArgumentNullException.ThrowIfNull(target);
 
+        RowsSwept = 0;
         var n = points.Length / 2;
         if (n < 3) return;
 
@@ -109,6 +116,7 @@ public sealed class PolygonRasterizer
         for (var py = yStart; py <= yEnd; py++)
         {
             int lo = int.MaxValue, hi = -1;
+            RowsSwept++;
 
             var rowBottom = py + 1f;
             while (next < _edges.Count && _edges[next].YMin < rowBottom) _active.Add(next++);
