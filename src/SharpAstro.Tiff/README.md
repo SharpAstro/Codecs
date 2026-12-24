@@ -3,7 +3,9 @@
 TIFF reading and writing: multi-page, 8, 16 and 32-bit integer and float samples, strips or tiles, either byte order,
 with ICC profiles and the sample range kept. It reads uncompressed, Deflate, LZW and PackBits pages and writes
 uncompressed or Deflate ones. The reader can stream a page strip by strip so a caller never holds the whole raster,
-the writer streams one strip or tile at a time, and a JPEG page goes in without being re-encoded.
+the writer asks for a page one strip or tile at a time and never holds the whole of it, and a JPEG page goes in without
+being re-encoded. A deflated page of several strips or tiles is compressed on the thread pool, at most one per processor
+at once, which is also how many the writer holds; they are asked for and written in order.
 An 8-bit grey, RGB or RGBA PNG goes in through `AddPngPageAsync`, read a row at a time and written in strips of 64 rows;
 an interlaced PNG and one whose data ends early are refused.
 It writes classic TIFF only, not BigTIFF, so a file ends within 4 GiB (4,294,967,295 bytes): a page that would not fit

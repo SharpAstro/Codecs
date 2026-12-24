@@ -14,6 +14,15 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.11
+
+**`TiffWriter` compresses the strips or tiles of a page in parallel (Codecs #146).** A Deflate or ZlibPkzip page with more than one strip or tile has them deflated on the thread pool, at most one per processor at once. No API change, and every file is byte for byte the one 4.10 wrote.
+
+- **What it holds:** at most `Environment.ProcessorCount` segments, each as a copy of its pixels and their compressed form, in buffers that later segments of the page reuse and that are dropped with the page. 4.10 held one.
+- **A source may still reuse its buffer:** the writer copies a segment before it asks for the next, asks for them in order and writes them in order. It may ask for a segment before the ones ahead of it are in the stream, and `IImageSource.GetSegmentAsync` now says so. The source and the stream are never used at the same time.
+- **Errors and cancellation come out as before:** when the source fails at a segment, the ones before it are written and the caller gets that same exception. No compression is still running when `AddPageAsync` completes.
+- An uncompressed page, a page of one segment and `IsPreCompressed` segments go one at a time, as before. An uncompressed segment is now written from the source's own memory instead of a copy of it.
+
 ## 4.10
 
 **`TiffWriter.AddPngPageAsync` writes a PNG in strips of 64 rows instead of holding the unpacked page three times (Codecs #145).** The IDAT payloads are read where they lie in the file, and each row is inflated and unfiltered as it goes, so what reading a page allocates is one strip and does not grow with the page's height. **A TIFF made by `AddPngPageAsync` now has many strips (`RowsPerStrip` 64) where it had one.** The pixels are the same.

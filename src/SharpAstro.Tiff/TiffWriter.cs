@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 
 namespace SharpAstro.Tiff;
 
@@ -6,6 +7,13 @@ namespace SharpAstro.Tiff;
 /// Writes multi-page TIFF files with strip or tiled layout.
 /// Supports JPEG passthrough, Deflate compression, and raw pixel input.
 /// </summary>
+/// <remarks>
+/// A page of several strips or tiles that the writer deflates has them compressed on the thread pool, at most
+/// <see cref="Environment.ProcessorCount"/> at once. The writer holds no more segments than that: it copies each
+/// one as the source hands it out, and writes them in order. The source and the stream are only ever used by the
+/// flow of <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/> itself, never at the
+/// same time, so neither has to be thread safe.
+/// </remarks>
 public sealed class TiffWriter : IAsyncDisposable
 {
     private readonly TiffFileTarget _target;
@@ -14,6 +22,18 @@ public sealed class TiffWriter : IAsyncDisposable
     private long _firstIfdOffset = -1;
     private bool _headerWritten;
     private bool _flushed;
+
+    /// <summary>
+    /// How many segments of a page are compressed at once, which is also how many the writer holds. 1 is the
+    /// sequential path. Per writer, for the tests.
+    /// </summary>
+    internal int SegmentsAtOnce { get; set; } = Environment.ProcessorCount;
+
+    /// <summary>
+    /// Starts the compression of one segment (its index, and the work), on the flow that writes the page. The
+    /// tests replace it to hold a compression back, to count them and to fail one.
+    /// </summary>
+    internal Func<int, Action, Task> RunCompression { get; set; } = static (_, compress) => Task.Run(compress);
 
     private TiffWriter(TiffFileTarget target)
     {
@@ -48,40 +68,14 @@ public sealed class TiffWriter : IAsyncDisposable
 
         var segmentName = options.Layout == TiffLayout.Tiled ? "A tile" : "A strip";
 
-        for (var i = 0; i < source.SegmentCount; i++)
+        if (SegmentsAtOnce > 1 && source.SegmentCount > 1 && !source.IsPreCompressed
+            && options.Compression is TiffCompression.Deflate or TiffCompression.ZlibPkzip)
         {
-            var data = await source.GetSegmentAsync(i, ct).ConfigureAwait(false);
-
-            if (!source.IsPreCompressed)
-            {
-                // Refuse a compression this writer cannot APPLY, rather than falling through to the
-                // raw bytes. The IFD is stamped with options.Compression regardless (see BuildIfd), so
-                // the fall-through produced a file whose data and label disagreed -- uncompressed bytes
-                // announced as LZW. Nothing reports that: the writer succeeds, the file is the right
-                // size, and the reader dutifully LZW-decodes raw bytes into garbage that still has the
-                // correct dimensions. It cost two test suites their meaning before it was noticed,
-                // because a reader and a streaming reader decode the same garbage identically, so an
-                // equivalence test over it passes while asserting nothing.
-                //
-                // Uncompressed is the only compression whose "encoder" is legitimately the identity.
-                data = options.Compression switch
-                {
-                    TiffCompression.Deflate or TiffCompression.ZlibPkzip =>
-                        DeflateZlib(data.Span),
-                    TiffCompression.Uncompressed => data.ToArray(),
-                    var unsupported => throw new NotSupportedException(
-                        $"TiffWriter cannot encode {unsupported}; writing the bytes uncompressed while "
-                        + "labelling them otherwise would produce a file no reader can decode. "
-                        + "Supported: Uncompressed, Deflate, ZlibPkzip."),
-                };
-            }
-
-            // The bytes are final here, so the check comes before the first one of them, the pad byte included.
-            _target.ThrowIfPastLimit(data.Length, segmentName);
-            await _target.AlignAsync(ct).ConfigureAwait(false);
-            offsets[i] = (uint)_target.Position;
-            await _target.WriteAsync(data, ct).ConfigureAwait(false);
-            byteCounts[i] = (uint)data.Length;
+            await CompressAtOnceAsync(source, offsets, byteCounts, segmentName, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await WriteOneAtATimeAsync(source, options, offsets, byteCounts, segmentName, ct).ConfigureAwait(false);
         }
 
         // Build IFD
@@ -105,6 +99,132 @@ public sealed class TiffWriter : IAsyncDisposable
 
         _prevNextIfdPatchOffset = nextIfdPatchOffset;
         _pageCount++;
+    }
+
+    private async Task WriteOneAtATimeAsync(IImageSource source, TiffPageOptions options,
+        uint[] offsets, uint[] byteCounts, string segmentName, CancellationToken ct)
+    {
+        // Used again for each segment of this page, and dropped with it.
+        MemoryStream? compressed = null;
+
+        for (var i = 0; i < source.SegmentCount; i++)
+        {
+            var data = await source.GetSegmentAsync(i, ct).ConfigureAwait(false);
+
+            if (!source.IsPreCompressed)
+            {
+                // Refuse a compression this writer cannot APPLY, rather than falling through to the
+                // raw bytes. The IFD is stamped with options.Compression regardless (see BuildIfd), so
+                // the fall-through produced a file whose data and label disagreed -- uncompressed bytes
+                // announced as LZW. Nothing reports that: the writer succeeds, the file is the right
+                // size, and the reader dutifully LZW-decodes raw bytes into garbage that still has the
+                // correct dimensions. It cost two test suites their meaning before it was noticed,
+                // because a reader and a streaming reader decode the same garbage identically, so an
+                // equivalence test over it passes while asserting nothing.
+                //
+                // Uncompressed is the only compression whose "encoder" is legitimately the identity.
+                data = options.Compression switch
+                {
+                    TiffCompression.Deflate or TiffCompression.ZlibPkzip =>
+                        DeflateZlib(data.Span, compressed ??= new MemoryStream()),
+                    TiffCompression.Uncompressed => data,
+                    var unsupported => throw new NotSupportedException(
+                        $"TiffWriter cannot encode {unsupported}; writing the bytes uncompressed while "
+                        + "labelling them otherwise would produce a file no reader can decode. "
+                        + "Supported: Uncompressed, Deflate, ZlibPkzip."),
+                };
+            }
+
+            await WriteSegmentAsync(data, i, offsets, byteCounts, segmentName, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Asks the source for the segments in order, copies each one (the source may hand out the same memory every
+    /// time), starts its compression and writes the finished ones in order.
+    /// </summary>
+    private async Task CompressAtOnceAsync(IImageSource source, uint[] offsets, uint[] byteCounts,
+        string segmentName, CancellationToken ct)
+    {
+        var atOnce = SegmentsAtOnce;
+        // The buffers of a segment that has been written take a later one. All of them are kept until the page
+        // is done, so a writer between pages holds none.
+        var held = new Queue<SegmentCompression>();
+        var spare = new Stack<SegmentCompression>();
+        ExceptionDispatchInfo? sourceError = null;
+
+        async Task WriteOldestAsync(CancellationToken writeCt)
+        {
+            var oldest = held.Peek();
+            await oldest.Task.ConfigureAwait(false);
+            await WriteSegmentAsync(oldest.Output, oldest.Index, offsets, byteCounts, segmentName, writeCt)
+                .ConfigureAwait(false);
+            spare.Push(held.Dequeue());
+        }
+
+        try
+        {
+            for (var i = 0; i < source.SegmentCount; i++)
+            {
+                if (held.Count == atOnce)
+                    await WriteOldestAsync(ct).ConfigureAwait(false);
+
+                ReadOnlyMemory<byte> data;
+                try
+                {
+                    data = await source.GetSegmentAsync(i, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // Thrown again below, once the segments before this one are written.
+                    sourceError = ExceptionDispatchInfo.Capture(ex);
+                    break;
+                }
+
+                var segment = spare.Count > 0 ? spare.Pop() : new SegmentCompression();
+                segment.Take(i, data.Span);
+
+                // Cancelled while the source worked. One at a time, the segments before this one would be in
+                // the file by now, and the stream would be left to refuse this one, with no later one asked for.
+                var cancelled = ct.IsCancellationRequested;
+                while (cancelled && held.Count > 0)
+                    await WriteOldestAsync(CancellationToken.None).ConfigureAwait(false);
+
+                segment.Task = RunCompression(i, segment.Compress);
+                held.Enqueue(segment);
+
+                if (cancelled)
+                    await WriteOldestAsync(ct).ConfigureAwait(false);
+            }
+
+            // After a source error the segments before it go out even if the token is cancelled by now, for
+            // the same reason.
+            var drainCt = sourceError is not null && ct.IsCancellationRequested ? CancellationToken.None : ct;
+            while (held.Count > 0)
+                await WriteOldestAsync(drainCt).ConfigureAwait(false);
+
+            sourceError?.Throw();
+        }
+        finally
+        {
+            // Only an error leaves any here. No compression outlives the call, and none fails unobserved.
+            foreach (var segment in held)
+            {
+                await segment.Task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                _ = segment.Task.Exception;
+            }
+        }
+    }
+
+    private async Task WriteSegmentAsync(ReadOnlyMemory<byte> data, int index, uint[] offsets, uint[] byteCounts,
+        string segmentName, CancellationToken ct)
+    {
+        // The bytes are final here, so the check comes before the first one of them, the pad byte included.
+        _target.ThrowIfPastLimit(data.Length, segmentName);
+        await _target.AlignAsync(ct).ConfigureAwait(false);
+        offsets[index] = (uint)_target.Position;
+        await _target.WriteAsync(data, ct).ConfigureAwait(false);
+        byteCounts[index] = (uint)data.Length;
     }
 
     private static IfdBuilder BuildIfd(IImageSource source, TiffPageOptions options,
@@ -282,12 +402,39 @@ public sealed class TiffWriter : IAsyncDisposable
         await _target.WriteAsync(header, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Deflate data with ZLIB framing, using BCL ZLibStream.</summary>
-    internal static byte[] DeflateZlib(ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Deflate data with ZLIB framing, using BCL ZLibStream. The result is the content of
+    /// <paramref name="into"/>, good until the next use of it. The level and the single write decide the bytes.
+    /// </summary>
+    private static ReadOnlyMemory<byte> DeflateZlib(ReadOnlySpan<byte> data, MemoryStream into)
     {
-        using var ms = new MemoryStream();
-        using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+        into.SetLength(0);
+        using (var z = new ZLibStream(into, CompressionLevel.Optimal, leaveOpen: true))
             z.Write(data);
-        return ms.ToArray();
+        return into.GetBuffer().AsMemory(0, (int)into.Length);
+    }
+
+    /// <summary>One segment on its way through <see cref="CompressAtOnceAsync"/>: a copy of it, and its compressed form.</summary>
+    private sealed class SegmentCompression
+    {
+        private readonly MemoryStream _compressed = new();
+        private byte[] _raw = [];
+        private int _length;
+
+        public SegmentCompression() => Compress = () => Output = DeflateZlib(_raw.AsSpan(0, _length), _compressed);
+
+        public int Index { get; private set; }
+        public Action Compress { get; }
+        public Task Task { get; set; } = Task.CompletedTask;
+        public ReadOnlyMemory<byte> Output { get; private set; }
+
+        public void Take(int index, ReadOnlySpan<byte> data)
+        {
+            Index = index;
+            if (_raw.Length < data.Length)
+                _raw = GC.AllocateUninitializedArray<byte>(data.Length);
+            data.CopyTo(_raw);
+            _length = data.Length;
+        }
     }
 }
