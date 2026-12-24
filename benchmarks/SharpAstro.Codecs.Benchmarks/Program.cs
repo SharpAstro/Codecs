@@ -70,6 +70,13 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --tiff-write-report --page=drawing --size=19200x4096 --rows-per-strip=64 --out=a.tif
+        if (args.Length > 0 && args[0] == "--tiff-write-report")
+        {
+            Environment.Exit(TiffWriteReport.Run(args));
+            return;
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 }
