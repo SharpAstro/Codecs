@@ -77,6 +77,13 @@ internal sealed class IfdBuilder
     }
 
     /// <summary>
+    /// What <see cref="WriteAsync"/> writes after its alignment: the entry count, the entries, the NextIFD
+    /// pointer and the values too long for their entry.
+    /// </summary>
+    public long ByteLength =>
+        2 + (_entries.Count * 12L) + 4 + _entries.Values.Sum(e => e.ValueBytes.Length > 4 ? (long)e.ValueBytes.Length : 0);
+
+    /// <summary>
     /// Writes the IFD to the target. Returns the file offset of the NextIFD pointer field.
     /// </summary>
     public async Task<long> WriteAsync(TiffFileTarget target, CancellationToken ct = default)
