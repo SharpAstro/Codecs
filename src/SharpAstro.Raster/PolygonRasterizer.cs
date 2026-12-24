@@ -63,7 +63,8 @@ public sealed class PolygonRasterizer
     /// into <paramref name="target"/>. Each contour is implicitly closed. The caller composites,
     /// which is what lets a stroke union many overlapping quads before painting once.
     /// <paramref name="contourStarts"/> holds each contour's first vertex in POINT-PAIR units;
-    /// empty means a single contour spanning every point.
+    /// empty means a single contour spanning every point. Only the rows <paramref name="target"/> holds are swept
+    /// (from <see cref="CoverageMask.Top"/>), with <paramref name="points"/> still in the whole picture's coordinates.
     /// </summary>
     public void FillInto(CoverageMask target, ReadOnlySpan<float> points,
         ReadOnlySpan<int> contourStarts, bool evenOdd)
@@ -88,8 +89,10 @@ public sealed class PolygonRasterizer
             if (e.YMax > maxY) maxY = e.YMax;
         }
 
-        var yStart = Math.Max(0, (int)MathF.Floor(minY));
-        var yEnd = Math.Min(target.Height - 1, (int)MathF.Ceiling(maxY));
+        // Clamped to the rows the mask holds and nothing more: no coordinate is moved, so a band's rows are computed
+        // with the same numbers as the whole picture's. Edges that began above the first row join on it, in order.
+        var yStart = Math.Max(target.Top, (int)MathF.Floor(minY));
+        var yEnd = Math.Min(target.Top + target.Height - 1, (int)MathF.Ceiling(maxY));
         if (yStart > yEnd) return;
 
         // The row buffer is all zero between rows (and between calls): each row clears exactly the columns

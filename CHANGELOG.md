@@ -14,6 +14,10 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.9
+
+**Raster: a `CoverageMask` can hold a band of rows of a larger picture** (Codecs #148). `new CoverageMask(width, height, top)` holds rows `top` to `top + height - 1`, `Top` says which, and `PolygonRasterizer.FillInto` sweeps only those rows in the picture's own coordinates, so a picture drawn a band at a time has bit for bit the coverage and pixels of the picture drawn whole. `Row`, `MaxRow` and `MaxPixel` take the picture's row number; `FlushTo` composites onto an image holding the same rows. Additive: with `Top` 0 no pixel moves and every earlier member keeps its signature. Code that walks `0..Height - 1` over a mask must add `Top` once it is handed one with a top.
+
 ## 4.8
 
 **JPEG 2000 reconstructs in place. At full size (reduce 0, the 2455x4076 IA scan) it is no longer 35-55% slower than 4.7 but is still about 14% slower on the median of the three runs per form (143 against 125 ms, the two forms' ranges overlap: 129-152 against 123-146), while the decode's own stage timers read level (106 against 108 ms); reduce 1 and 2 are equal or a little faster (37.6 against 40.0 ms, 14.4 against 14.9).** In return a 3-component 9/7 decode allocates about 16 bytes a pixel, not 21 (arrays of 85 KB or more: 4, not 40, no band arrays and no spare), and a `Jpeg2000Scratch` keeps about 12 bytes a pixel, not 17. No API change and no pixel changes (byte-identical to 4.7 on every fixture, `Jpeg2000InverseWaveletEquivalenceTests`). It is Codecs #127: a tile-component has one plane, tier-1 writes each subband into its quadrant of it (a Mallat layout, the band is a window into the plane), and every level's wavelet filters where the samples stand, as OpenJPEG does.
