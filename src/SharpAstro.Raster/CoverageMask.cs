@@ -14,6 +14,10 @@ namespace SharpAstro.Raster;
 /// thousands of small marks pays for each mark's own pixels. It used to be the rows alone, each across
 /// the whole surface: on a 1,448 px wide page of 2,400 small fills that full-width walk was 40% of the
 /// render.</para>
+///
+/// <para><b>A mask can hold a band of a larger picture</b> (<see cref="Top"/>): its rows are
+/// <c>Top..Top + Height - 1</c>, and <see cref="Row"/>, <see cref="MaxRow(int, int, ReadOnlySpan{float})"/>,
+/// <see cref="MaxPixel"/> and a fill all take the picture's row numbers.</para>
 /// </summary>
 public sealed class CoverageMask
 {
@@ -27,10 +31,25 @@ public sealed class CoverageMask
     private int _dirtyLeft = int.MaxValue;
     private int _dirtyRight = int.MinValue;
 
-    public CoverageMask(int width, int height)
+    public CoverageMask(int width, int height) : this(width, height, 0)
+    {
+    }
+
+    /// <summary>
+    /// A mask holding the rows <paramref name="top"/> to <c>top + height - 1</c> of a larger picture, for a picture
+    /// drawn a band of rows at a time. <see cref="PolygonRasterizer.FillInto"/> sweeps only those rows, in the
+    /// picture's own coordinates, so their coverage is bit for bit that of a mask as tall as the picture. Do not take
+    /// the band's top off the points instead: in <see cref="float"/> that rounds them differently.
+    /// <para><see cref="Width"/> and <see cref="Height"/> are the size of what the mask holds, not of the picture.</para>
+    /// </summary>
+    public CoverageMask(int width, int height, int top)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentOutOfRangeException.ThrowIfNegative(top);
+        // So that Top + Height - 1 cannot wrap, and a sweep's loop over the rows ends.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(top, int.MaxValue - height);
+        Top = top;
         Width = width;
         Height = height;
         _coverage = new float[checked(width * height)];
@@ -73,16 +92,23 @@ public sealed class CoverageMask
     public int Width { get; }
     public int Height { get; }
 
+    /// <summary>The picture's row number of the first row the mask holds; 0 unless constructed otherwise.</summary>
+    public int Top { get; }
+
     public bool IsEmpty => _dirtyTop > _dirtyBottom;
 
+    /// <summary>The coverage of the picture's row <paramref name="y"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The row is outside <c>Top..Top + Height - 1</c>.</exception>
     public ReadOnlySpan<float> Row(int y)
     {
-        if ((uint)y >= (uint)Height) throw new ArgumentOutOfRangeException(nameof(y), y, $"Row {y} is outside 0..{Height - 1}.");
-        return _coverage.AsSpan(_start + y * _stride, Width);
+        // One unsigned comparison for both ends: the constructor's limit on Top keeps a wrapped y - Top above Height.
+        if ((uint)(y - Top) >= (uint)Height) throw new ArgumentOutOfRangeException(nameof(y), y, $"Row {y} is outside {Top}..{Top + Height - 1}.");
+        return _coverage.AsSpan(_start + (y - Top) * _stride, Width);
     }
 
     /// <summary>
-    /// Unions <paramref name="values"/> into row <paramref name="y"/>, keeping the larger per pixel.
+    /// Unions <paramref name="values"/> into the picture's row <paramref name="y"/>, keeping the larger per pixel;
+    /// a row the mask does not hold is ignored.
     /// Union rather than sum: see the type's remarks.
     /// </summary>
     public void MaxRow(int y, ReadOnlySpan<float> values) => MaxRow(y, 0, values);
@@ -90,10 +116,12 @@ public sealed class CoverageMask
     /// <summary>
     /// Unions <paramref name="values"/> into row <paramref name="y"/> from column <paramref name="x0"/>
     /// on, keeping the larger per pixel: a caller that knows where its span lies hands over only that.
+    /// <paramref name="y"/> is the picture's row number; a row the mask does not hold is ignored.
     /// </summary>
     public void MaxRow(int y, int x0, ReadOnlySpan<float> values)
     {
-        if ((uint)y >= (uint)Height) return;
+        var held = y - Top;
+        if ((uint)held >= (uint)Height) return;
         if (x0 < 0)
         {
             values = values[Math.Min(-x0, values.Length)..];
@@ -103,7 +131,7 @@ public sealed class CoverageMask
         var to = Math.Min(values.Length, Width - x0);
         if (to <= 0) return;
 
-        var row = _coverage.AsSpan(_start + y * _stride + x0, to);
+        var row = _coverage.AsSpan(_start + held * _stride + x0, to);
         int first = -1, last = -1;
 
         for (var x = 0; x < to; x++)
@@ -116,20 +144,22 @@ public sealed class CoverageMask
         }
 
         if (first < 0) return;
-        Touch(x0 + first, x0 + last, y);
+        Touch(x0 + first, x0 + last, held);
     }
 
-    /// <summary>Unions a single pixel, for marks too small to have a span.</summary>
+    /// <summary>Unions a single pixel, for marks too small to have a span. <paramref name="y"/> is the picture's row.</summary>
     public void MaxPixel(int x, int y, float value)
     {
-        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height || value <= 0f) return;
+        var held = y - Top;
+        if ((uint)x >= (uint)Width || (uint)held >= (uint)Height || value <= 0f) return;
 
-        var i = _start + y * _stride + x;
+        var i = _start + held * _stride + x;
         if (value > _coverage[i]) _coverage[i] = value;
 
-        Touch(x, x, y);
+        Touch(x, x, held);
     }
 
+    // The dirty rows are counted from the mask's first row, not the picture's: they are the image's rows in FlushTo.
     private void Touch(int left, int right, int y)
     {
         if (y < _dirtyTop) _dirtyTop = y;
@@ -142,6 +172,9 @@ public sealed class CoverageMask
     /// Composites what has been gathered onto <paramref name="image"/> in <paramref name="color"/>,
     /// and clears it ready for the next operation, which a fully transparent colour does as well: it
     /// paints nothing, but what it gathered must not carry into the next operation.
+    /// <para>The image holds the same rows as the mask: the picture's row <c>y</c> goes onto the image's row
+    /// <c>y - Top</c>, and rows past the image's height are dropped. So the image's clip and content transform are in
+    /// its own coordinates, not the picture's.</para>
     /// </summary>
     public void FlushTo(RgbaImage image, RGBAColor32 color)
     {
@@ -159,7 +192,7 @@ public sealed class CoverageMask
             // mark rather than a differently coloured one: RgbaImage.CoverageAlpha, a row at a time.
             for (var y = top; y <= bottom && left <= right; y++)
             {
-                image.BlendCoverageRow(y, left, Row(y)[left..(right + 1)], color);
+                image.BlendCoverageRow(y, left, Row(y + Top)[left..(right + 1)], color);
             }
         }
 

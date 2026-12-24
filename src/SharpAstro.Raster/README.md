@@ -58,6 +58,25 @@ draws through them, and from DIR.Lib 14.2 so does DIR.Lib's `Renderer` where a b
 then it keeps its own ellipse code), so a surface that can fill a rectangle can draw the same pixels as `RgbaImage`. The sink is passed by `ref`, so a struct sink costs no
 allocation and no interface call.
 
+## A picture a band at a time
+
+A picture too large for one bitmap can be drawn a band of rows at a time: `new CoverageMask(width, height, top)` holds
+rows `top` to `top + height - 1`, and `FlushTo` composites them onto a band-sized image. Hand every band the same points,
+in the picture's coordinates. Subtracting `top` from them first rounds `float`s differently and can move an edge pixel.
+
+```csharp
+var rasterizer = new PolygonRasterizer();
+var band = new RgbaImage(width, bandHeight);
+for (var top = 0; top < pictureHeight; top += bandHeight)
+{
+    var mask = new CoverageMask(width, bandHeight, top);
+    band.Clear(white);
+    rasterizer.FillInto(mask, points, [], evenOdd: false);
+    mask.FlushTo(band, color);
+    // write out the first min(bandHeight, pictureHeight - top) rows of band
+}
+```
+
 ## Example
 
 ```csharp
