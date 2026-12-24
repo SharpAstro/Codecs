@@ -24,9 +24,10 @@ public sealed class TiffWriterFileLimitTests
     public async Task APageOfOneGiBTooMany_IsRefused_AndTheThreeBeforeItAreKept()
     {
         var stream = new SparseStream();
+        uint[][] fillers;
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            fillers = await AddFillersAsync(writer, stream, Fillers);
 
             var page = Enumerable.Repeat(Chunk, ChunksPerFiller).ToArray();
             await ShouldBeRefusedAsync(writer, page);
@@ -38,8 +39,7 @@ public sealed class TiffWriterFileLimitTests
             await AddPageAsync(writer, [999]);
         }
 
-        for (var i = 0; i < Fillers; i++)
-            TiffReader.ReadLayout(stream, i).Offsets.Length.ShouldBe(ChunksPerFiller);
+        ShouldHaveTheFillers(stream, fillers);
         TiffReader.ReadLayout(stream, Fillers - 1).Offsets[0].ShouldBeGreaterThan((uint)int.MaxValue);
         TiffReader.ReadLayout(stream, Fillers).ByteCounts.ShouldBe([999u]);
         Should.Throw<ArgumentOutOfRangeException>(() => TiffReader.ReadLayout(stream, Fillers + 1));
@@ -51,10 +51,11 @@ public sealed class TiffWriterFileLimitTests
         var stream = new SparseStream();
         int[] strips;
         long start;
+        uint[][] fillers;
         const string software = "limit!"; // seven bytes with the NUL: the directory's size is odd, as the limit is
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            fillers = await AddFillersAsync(writer, stream, Fillers);
             start = stream.HighestEnd;
             var directory = await DirectorySizeAsync(StripCount(start), software);
             strips = StripsEndingAt(start, Limit - directory);
@@ -70,8 +71,7 @@ public sealed class TiffWriterFileLimitTests
         layout.SamplesPerPixel.ShouldBe(3);
         layout.BitsPerSample.ShouldBe(8);
         layout.SampleFormat.ShouldBe(TiffSampleFormat.Uint);
-        for (var i = 0; i < Fillers; i++)
-            TiffReader.ReadLayout(stream, i).Offsets.Length.ShouldBe(ChunksPerFiller);
+        ShouldHaveTheFillers(stream, fillers);
         Should.Throw<ArgumentOutOfRangeException>(() => TiffReader.ReadLayout(stream, Fillers + 1));
 
         // The values that do not fit in an entry, where they were put: all of them past 2 GiB.
@@ -82,8 +82,8 @@ public sealed class TiffWriterFileLimitTests
             entries[tag].Value.ShouldBeGreaterThan((uint)int.MaxValue, $"tag {tag}");
         }
         Encoding.ASCII.GetString(stream.Bytes(entries[TiffTag.Software].Value, software.Length)).ShouldBe(software);
-        BinaryPrimitives.ReadUInt32LittleEndian(HostToLittle(stream.Bytes(entries[TiffTag.XResolution].Value, 4)))
-            .ShouldBe(96u);
+        stream.Rational(entries[TiffTag.XResolution].Value).ShouldBe((96u, 1u));
+        stream.Rational(entries[TiffTag.YResolution].Value).ShouldBe((72u, 1u));
     }
 
     [Fact]
@@ -91,9 +91,10 @@ public sealed class TiffWriterFileLimitTests
     {
         var stream = new SparseStream();
         long stripsEnd;
+        uint[][] fillers;
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            fillers = await AddFillersAsync(writer, stream, Fillers);
             var start = stream.HighestEnd;
             var directory = await DirectorySizeAsync(StripCount(start), "limit!");
             var strips = StripsEndingAt(start, Limit - directory);
@@ -104,7 +105,7 @@ public sealed class TiffWriterFileLimitTests
         }
 
         stream.HighestEnd.ShouldBe(stripsEnd, "no byte of the refused directory is written");
-        ShouldHoldOnlyTheFillers(stream);
+        ShouldHoldOnlyTheFillers(stream, fillers);
     }
 
     [Fact]
@@ -112,9 +113,10 @@ public sealed class TiffWriterFileLimitTests
     {
         var stream = new SparseStream();
         long before;
+        uint[][] fillers;
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            fillers = await AddFillersAsync(writer, stream, Fillers);
             var start = stream.HighestEnd;
 
             // Every strip but the last fits; the last one ends one byte past the limit.
@@ -124,7 +126,7 @@ public sealed class TiffWriterFileLimitTests
         }
 
         stream.HighestEnd.ShouldBe(before);
-        ShouldHoldOnlyTheFillers(stream);
+        ShouldHoldOnlyTheFillers(stream, fillers);
     }
 
     [Fact]
@@ -132,14 +134,15 @@ public sealed class TiffWriterFileLimitTests
     {
         var stream = new SparseStream();
         const long stripsEnd = Limit - 11; // even, and too close to the limit even for the entries
+        uint[][] fillers;
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            fillers = await AddFillersAsync(writer, stream, Fillers);
             await ShouldBeRefusedAsync(writer, StripsEndingAt(stream.HighestEnd, stripsEnd));
         }
 
         stream.HighestEnd.ShouldBe(stripsEnd);
-        ShouldHoldOnlyTheFillers(stream);
+        ShouldHoldOnlyTheFillers(stream, fillers);
     }
 
     [Fact]
@@ -148,7 +151,7 @@ public sealed class TiffWriterFileLimitTests
         var stream = new SparseStream();
         await using (var writer = TiffWriter.Create(stream))
         {
-            await AddFillersAsync(writer, Fillers);
+            await AddFillersAsync(writer, stream, Fillers);
             var start = stream.HighestEnd;
             var directory = await DirectorySizeAsync(StripCount(start), "limit!");
             await AddPageAsync(writer, StripsEndingAt(start, Limit - directory), "limit!");
@@ -163,31 +166,99 @@ public sealed class TiffWriterFileLimitTests
         Should.Throw<ArgumentOutOfRangeException>(() => TiffReader.ReadLayout(stream, Fillers + 1));
     }
 
-    private static async Task ShouldBeRefusedAsync(TiffWriter writer, int[] strips, string? software = null)
+    [Fact]
+    public async Task ATiledPageEndingExactlyAtTheLimit_IsWritten_AndReadsBack()
     {
-        var refused = await Should.ThrowAsync<InvalidOperationException>(() => AddPageAsync(writer, strips, software));
-        refused.Message.ShouldContain("4 GiB");
-        refused.Message.ShouldContain("4,294,967,295");
+        var stream = new SparseStream();
+        int[] tiles;
+        long start;
+        const string software = "limit!";
+        await using (var writer = TiffWriter.Create(stream))
+        {
+            await AddFillersAsync(writer, stream, Fillers);
+            start = stream.HighestEnd;
+            var directory = await DirectorySizeAsync(StripCount(start), software, TiffLayout.Tiled);
+            tiles = StripsEndingAt(start, Limit - directory);
+            await AddPageAsync(writer, tiles, software, TiffLayout.Tiled);
+        }
+
+        stream.HighestEnd.ShouldBe(Limit);
+        var layout = TiffReader.ReadLayout(stream, Fillers);
+        layout.IsTiled.ShouldBeTrue();
+        layout.Offsets.ShouldBe(OffsetsFrom(start, tiles));
+        layout.ByteCounts.ShouldBe(tiles.Select(t => (uint)t));
     }
 
-    private static void ShouldHoldOnlyTheFillers(SparseStream stream)
+    [Fact]
+    public async Task ATileThatWouldEndPastTheLimit_IsNotWritten()
     {
-        for (var i = 0; i < Fillers; i++)
-            TiffReader.ReadLayout(stream, i).Offsets.Length.ShouldBe(ChunksPerFiller);
+        var stream = new SparseStream();
+        long before;
+        uint[][] fillers;
+        await using (var writer = TiffWriter.Create(stream))
+        {
+            fillers = await AddFillersAsync(writer, stream, Fillers);
+            var tiles = StripsEndingAt(stream.HighestEnd, Limit + 1);
+            before = Limit + 1 - tiles[^1];
+            var refused = await ShouldBeRefusedAsync(writer, tiles, layout: TiffLayout.Tiled);
+            refused.Message.ShouldStartWith("A tile");
+        }
+
+        stream.HighestEnd.ShouldBe(before);
+        ShouldHoldOnlyTheFillers(stream, fillers);
+    }
+
+    private static async Task<InvalidOperationException> ShouldBeRefusedAsync(TiffWriter writer, int[] strips,
+        string? software = null, TiffLayout layout = TiffLayout.Strip)
+    {
+        var refused = await Should.ThrowAsync<InvalidOperationException>(
+            () => AddPageAsync(writer, strips, software, layout));
+        refused.Message.ShouldContain("4 GiB");
+        refused.Message.ShouldContain("4,294,967,295");
+        return refused;
+    }
+
+    private static void ShouldHaveTheFillers(SparseStream stream, uint[][] offsets)
+    {
+        for (var i = 0; i < offsets.Length; i++)
+        {
+            var layout = TiffReader.ReadLayout(stream, i);
+            layout.Offsets.ShouldBe(offsets[i]);
+            layout.ByteCounts.ShouldBe(Enumerable.Repeat((uint)Chunk, ChunksPerFiller));
+        }
+    }
+
+    private static void ShouldHoldOnlyTheFillers(SparseStream stream, uint[][] offsets)
+    {
+        ShouldHaveTheFillers(stream, offsets);
         Should.Throw<ArgumentOutOfRangeException>(() => TiffReader.ReadLayout(stream, Fillers));
     }
 
-    private static async Task AddFillersAsync(TiffWriter writer, int count)
+    /// <summary>Adds the filler pages and returns where each one's strips must lie.</summary>
+    private static async Task<uint[][]> AddFillersAsync(TiffWriter writer, SparseStream stream, int count)
     {
+        var offsets = new uint[count][];
         for (var i = 0; i < count; i++)
-            await AddPageAsync(writer, Enumerable.Repeat(Chunk, ChunksPerFiller).ToArray());
+        {
+            var strips = Enumerable.Repeat(Chunk, ChunksPerFiller).ToArray();
+            // The first page's strips follow the 8-byte header, which is written with it.
+            offsets[i] = OffsetsFrom(Math.Max(stream.HighestEnd, 8), strips);
+            await AddPageAsync(writer, strips);
+        }
+        return offsets;
     }
 
-    private static Task AddPageAsync(TiffWriter writer, int[] strips, string? software = null) =>
+    private static Task AddPageAsync(TiffWriter writer, int[] strips, string? software = null,
+        TiffLayout layout = TiffLayout.Strip) =>
         writer.AddPageAsync(new SliceSource(strips), new TiffPageOptions
         {
             Compression = TiffCompression.Uncompressed,
+            Layout = layout,
             RowsPerStrip = 1,
+            TileWidth = 16,
+            TileHeight = 1, // one tile a row, as with the strips
+            DpiX = 96,
+            DpiY = 72, // not X's, so the two cannot stand in for each other
             Software = software,
         });
 
@@ -223,11 +294,12 @@ public sealed class TiffWriterFileLimitTests
     }
 
     /// <summary>The bytes of the directory and its values, measured on a small file holding a page of the same shape.</summary>
-    private static async Task<long> DirectorySizeAsync(int stripCount, string software)
+    private static async Task<long> DirectorySizeAsync(int stripCount, string software,
+        TiffLayout layout = TiffLayout.Strip)
     {
         var stream = new SparseStream();
         await using (var writer = TiffWriter.Create(stream))
-            await AddPageAsync(writer, Enumerable.Repeat(2, stripCount).ToArray(), software);
+            await AddPageAsync(writer, Enumerable.Repeat(2, stripCount).ToArray(), software, layout);
         var directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(HostToLittle(stream.Bytes(4, 4)));
         return stream.Length - directoryOffset;
     }
@@ -329,6 +401,10 @@ public sealed class TiffWriterFileLimitTests
             ReadExactly(bytes);
             return bytes;
         }
+
+        public (uint Numerator, uint Denominator) Rational(long offset) =>
+            (BinaryPrimitives.ReadUInt32LittleEndian(HostToLittle(Bytes(offset, 4))),
+                BinaryPrimitives.ReadUInt32LittleEndian(HostToLittle(Bytes(offset + 4, 4))));
 
         /// <summary>The entries of one page's directory: the count and the value (or the offset of the values).</summary>
         public Dictionary<ushort, (uint Count, uint Value)> Directory(int pageIndex)
