@@ -4,6 +4,8 @@ TIFF reading and writing: multi-page, 8, 16 and 32-bit integer and float samples
 with ICC profiles and the sample range kept. It reads uncompressed, Deflate, LZW and PackBits pages and writes
 uncompressed or Deflate ones. The reader can stream a page strip by strip so a caller never holds the whole raster,
 the writer streams one strip or tile at a time, and a JPEG page goes in without being re-encoded.
+It writes classic TIFF only, not BigTIFF, so a file ends within 4 GiB (4,294,967,295 bytes): a page that would not fit
+is refused with an `InvalidOperationException`, and the pages added before it are kept.
 
 ```bash
 dotnet add package SharpAstro.Tiff

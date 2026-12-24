@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace SharpAstro.Tiff;
@@ -26,6 +27,20 @@ internal sealed class TiffFileTarget : IAsyncDisposable
         new(stream, false);
 
     public long Position => _position;
+
+    /// <summary>
+    /// Refuses, before any of it is written, <paramref name="length"/> bytes that would end past what a
+    /// 32-bit offset can address. The pad byte <see cref="AlignAsync"/> writes first counts. Everything the
+    /// writer appends after the header passes here first, so none of its offsets can wrap around.
+    /// </summary>
+    public void ThrowIfPastLimit(long length, string what)
+    {
+        var end = _position + (_position & 1) + length;
+        if (end <= uint.MaxValue) return;
+
+        throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+            $"{what} of {length:N0} bytes would end at byte {end:N0}, past the 4 GiB (4,294,967,295 bytes) limit of a TIFF's 32-bit offsets. The pages added before are kept."));
+    }
 
     public async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
     {

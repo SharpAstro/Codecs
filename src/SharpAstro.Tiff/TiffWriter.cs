@@ -29,6 +29,13 @@ public sealed class TiffWriter : IAsyncDisposable
         new(TiffFileTarget.FromStream(stream));
 
     /// <summary>Add a page from a custom image source.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The page would end past 4,294,967,295 bytes, the 4 GiB limit of a TIFF's 32-bit offsets (classic TIFF
+    /// only; BigTIFF is not written). Thrown before the strip, tile or directory that would not fit is
+    /// written. The pages added before are kept and the writer can still be used. Strips or tiles of the
+    /// refused page that were already written stay in the file as bytes nothing refers to; the stream is not
+    /// truncated.
+    /// </exception>
     public async Task AddPageAsync(IImageSource source, TiffPageOptions? options = null,
         CancellationToken ct = default)
     {
@@ -39,18 +46,13 @@ public sealed class TiffWriter : IAsyncDisposable
         var offsets = new uint[source.SegmentCount];
         var byteCounts = new uint[source.SegmentCount];
 
+        var segmentName = options.Layout == TiffLayout.Tiled ? "A tile" : "A strip";
+
         for (var i = 0; i < source.SegmentCount; i++)
         {
-            await _target.AlignAsync(ct).ConfigureAwait(false);
-            offsets[i] = (uint)_target.Position;
-
             var data = await source.GetSegmentAsync(i, ct).ConfigureAwait(false);
 
-            if (source.IsPreCompressed)
-            {
-                await _target.WriteAsync(data, ct).ConfigureAwait(false);
-            }
-            else
+            if (!source.IsPreCompressed)
             {
                 // Refuse a compression this writer cannot APPLY, rather than falling through to the
                 // raw bytes. The IFD is stamped with options.Compression regardless (see BuildIfd), so
@@ -62,7 +64,7 @@ public sealed class TiffWriter : IAsyncDisposable
                 // equivalence test over it passes while asserting nothing.
                 //
                 // Uncompressed is the only compression whose "encoder" is legitimately the identity.
-                var compressed = options.Compression switch
+                data = options.Compression switch
                 {
                     TiffCompression.Deflate or TiffCompression.ZlibPkzip =>
                         DeflateZlib(data.Span),
@@ -72,14 +74,21 @@ public sealed class TiffWriter : IAsyncDisposable
                         + "labelling them otherwise would produce a file no reader can decode. "
                         + "Supported: Uncompressed, Deflate, ZlibPkzip."),
                 };
-                await _target.WriteAsync(compressed, ct).ConfigureAwait(false);
             }
 
-            byteCounts[i] = (uint)(_target.Position - offsets[i]);
+            // The bytes are final here, so the check comes before the first one of them, the pad byte included.
+            _target.ThrowIfPastLimit(data.Length, segmentName);
+            await _target.AlignAsync(ct).ConfigureAwait(false);
+            offsets[i] = (uint)_target.Position;
+            await _target.WriteAsync(data, ct).ConfigureAwait(false);
+            byteCounts[i] = (uint)data.Length;
         }
 
         // Build IFD
         var ifd = BuildIfd(source, options, offsets, byteCounts);
+
+        // Checked whole, so a directory is never half written; the chain is patched only after it is.
+        _target.ThrowIfPastLimit(ifd.ByteLength, "The page's directory and its values");
 
         // Capture IFD start position
         await _target.AlignAsync(ct).ConfigureAwait(false);
@@ -165,6 +174,10 @@ public sealed class TiffWriter : IAsyncDisposable
     }
 
     /// <summary>Add a page from raw pixel data.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The page would end past the 4 GiB (4,294,967,295 bytes) limit of a TIFF's 32-bit offsets; the pages
+    /// added before are kept. See <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/>.
+    /// </exception>
     public Task AddPageAsync(ReadOnlyMemory<byte> pixels, int width, int height,
         TiffPageOptions? options = null, CancellationToken ct = default)
     {
@@ -174,6 +187,10 @@ public sealed class TiffWriter : IAsyncDisposable
     }
 
     /// <summary>Add a JPEG page (passthrough, no re-encoding).</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The page would end past the 4 GiB (4,294,967,295 bytes) limit of a TIFF's 32-bit offsets; the pages
+    /// added before are kept. See <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/>.
+    /// </exception>
     public Task AddJpegPageAsync(ReadOnlyMemory<byte> jpegBytes, int width, int height,
         double dpi = 96, CancellationToken ct = default)
     {
@@ -190,6 +207,10 @@ public sealed class TiffWriter : IAsyncDisposable
     }
 
     /// <summary>Add a PNG page — strips framing, unfilters rows, re-deflates as ZLIB.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The page would end past the 4 GiB (4,294,967,295 bytes) limit of a TIFF's 32-bit offsets; the pages
+    /// added before are kept. See <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/>.
+    /// </exception>
     public Task AddPngPageAsync(ReadOnlyMemory<byte> pngBytes,
         double dpi = 96, CancellationToken ct = default)
     {

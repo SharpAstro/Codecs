@@ -48,6 +48,13 @@ Without a scratch: 24% less allocated, 24% fewer gen-2 collections, 14% less CPU
 
 The benchmarks gained the four other Internet Archive scan images (`benchmarks/.../jpeg2000-inputs/`), `--level=N` on both reports and the six-image long form.
 
+**Fixed: `TiffWriter` refuses to write past 4 GiB** (Codecs #144). A TIFF's offsets are 32 bits, and the writer cast
+its positions to `uint` unchecked, so a file grown past 4,294,967,295 bytes held offsets that had wrapped around and no
+error was raised. `AddPageAsync` (and the JPEG and PNG forms) now throws an `InvalidOperationException` naming the
+limit before it writes a strip or tile, a directory or a directory's values that would end past it. The pages added
+before are kept, and strips of the refused page that were already written stay in the file, unreferenced. A file below
+the limit is byte for byte what it was. A run-number patch of 4.8.
+
 ## 4.7
 
 **Raster: a `CoverageMask` can be a window onto the caller's own array.** `new CoverageMask(coverage, start, stride,
