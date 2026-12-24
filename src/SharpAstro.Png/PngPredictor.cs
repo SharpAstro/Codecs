@@ -63,10 +63,22 @@ public static class PngPredictor
     /// <summary>
     /// Unfilters one row in place: <paramref name="row"/> holds the filtered bytes (without the filter
     /// byte) and is left holding the samples. Every filter reads only bytes left of the one it writes, and
-    /// the previous row, so the row can be its own input. <paramref name="prevRow"/> is the previous row's
-    /// samples, all zero for the first row.
+    /// the previous row, so the row can be its own input. This is the row-at-a-time form of
+    /// <see cref="Unfilter"/>, for a caller that reads an image as a stream.
     /// </summary>
-    internal static void UnfilterRow(byte filterType, Span<byte> row, ReadOnlySpan<byte> prevRow, int bytesPerComponent)
+    /// <param name="filterType">
+    /// The row's filter byte: 0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth (PNG 9.2). Any other value leaves the
+    /// bytes as they are.
+    /// </param>
+    /// <param name="row">The filtered bytes, replaced by the samples.</param>
+    /// <param name="prevRow">
+    /// The samples of the row above, all zero for the first row. At least as long as <paramref name="row"/>,
+    /// and not overlapping it.
+    /// </param>
+    /// <param name="bytesPerComponent">
+    /// The filters' step to the pixel on the left: the whole bytes of one pixel, and 1 for depths under 8 bits.
+    /// </param>
+    public static void UnfilterRow(byte filterType, Span<byte> row, ReadOnlySpan<byte> prevRow, int bytesPerComponent)
     {
         switch (filterType)
         {

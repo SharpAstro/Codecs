@@ -206,17 +206,29 @@ public sealed class TiffWriter : IAsyncDisposable
         return AddPageAsync(source, options, ct);
     }
 
-    /// <summary>Add a PNG page — strips framing, unfilters rows, re-deflates as ZLIB.</summary>
+    /// <summary>
+    /// Add a PNG page (8-bit grey, RGB or RGBA). The page is written in strips of 64 rows, which are read,
+    /// inflated, unfiltered and deflated one after the other, so the unpacked page is never held whole.
+    /// </summary>
+    /// <remarks>
+    /// Refused: what <see cref="PngDeflateSource.Create(ReadOnlyMemory{byte})"/> refuses (an interlaced PNG among
+    /// them), and image data that ends early or runs past the last row. Some of that is only found while the
+    /// strips are read. The page is then not added, the pages before are kept and the writer can still be used;
+    /// strips of the refused page that were already written stay in the file as bytes nothing refers to.
+    /// </remarks>
+    /// <exception cref="InvalidDataException">Not a readable PNG, or its data ends early or runs on.</exception>
+    /// <exception cref="NotSupportedException">A PNG of a kind that is not taken, such as an interlaced one.</exception>
     /// <exception cref="InvalidOperationException">
     /// The page would end past the 4 GiB (4,294,967,295 bytes) limit of a TIFF's 32-bit offsets; the pages
     /// added before are kept. See <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/>.
     /// </exception>
-    public Task AddPngPageAsync(ReadOnlyMemory<byte> pngBytes,
+    public async Task AddPngPageAsync(ReadOnlyMemory<byte> pngBytes,
         double dpi = 96, CancellationToken ct = default)
     {
-        var source = PngDeflateSource.Create(pngBytes);
+        const int rowsPerStrip = 64;
+        using var source = PngDeflateSource.Create(pngBytes, rowsPerStrip);
         var samplesPerPixel = source.Photometric == TiffPhotometric.Rgb ? 3 : 1;
-        var hasAlpha = source.Width > 0 && pngBytes.Span[25] == 6; // color type 6 = RGBA
+        var hasAlpha = pngBytes.Span[25] == 6; // color type 6 = RGBA
         if (hasAlpha) samplesPerPixel = 4;
 
         var options = new TiffPageOptions
@@ -227,8 +239,9 @@ public sealed class TiffWriter : IAsyncDisposable
             Compression = TiffCompression.Deflate,
             ExtraSamples = hasAlpha ? TiffExtraSamples.UnassociatedAlpha : null,
             DpiX = dpi, DpiY = dpi,
+            RowsPerStrip = rowsPerStrip,
         };
-        return AddPageAsync(source, options, ct);
+        await AddPageAsync(source, options, ct).ConfigureAwait(false);
     }
 
     /// <summary>Flush the TIFF header and finalize the IFD chain.</summary>

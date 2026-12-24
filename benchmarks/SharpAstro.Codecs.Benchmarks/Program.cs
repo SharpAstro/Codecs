@@ -62,6 +62,14 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --tiff-png-report --write=a.png --out=a.tif
+        // (also --make=a.png --size=19200x14400 and --verify=a.tif; see TiffPngPageReport)
+        if (args.Length > 0 && args[0] == "--tiff-png-report")
+        {
+            Environment.Exit(TiffPngPageReport.Run(args));
+            return;
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 }
