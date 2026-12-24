@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\src\SharpAstro.Jxl\SharpAstro.Jxl.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Png\SharpAstro.Png.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Svg\SharpAstro.Svg.csproj" />
+    <ProjectReference Include="..\..\src\SharpAstro.Tiff\SharpAstro.Tiff.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Webp\SharpAstro.Webp.csproj" />
   </ItemGroup>
 

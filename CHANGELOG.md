@@ -14,6 +14,27 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.10
+
+**`TiffWriter.AddPngPageAsync` writes a PNG in strips of 64 rows instead of holding the unpacked page three times (Codecs #145).** The IDAT payloads are read where they lie in the file, and each row is inflated and unfiltered as it goes, so what reading a page allocates is one strip and does not grow with the page's height. **A TIFF made by `AddPngPageAsync` now has many strips (`RowsPerStrip` 64) where it had one.** The pixels are the same.
+
+- `PngDeflateSource.Create(png, rowsPerStrip)` (new) hands out raw strips; a segment is valid until the next one is asked for. `Create(png)` still gives one ZLIB segment (`IsPreCompressed`), now deflated row by row so that the unpacked page is never held; the compressed bytes are held, twice for a moment while the result is copied out of the stream they were written to. The scratch file mapping is gone.
+- `PngPredictor.UnfilterRow` (SharpAstro.Png) is public: one row, unfiltered in place against the row above.
+- **Now refused:** an interlaced (Adam7) PNG (`NotSupportedException`; it used to be read as if it were not interlaced, which gave a wrong picture or an error). An unknown interlace method, a width or height that is not positive, a chunk that runs past the end of the file, no IDAT, data that ends early or runs past the last row (`InvalidDataException`; a short PNG used to give a page with fewer rows than its header says), and a header declaring more than 1032 times the IDAT bytes, which is refused before anything is sized from it. A file that only lacks IEND is still read, and chunk CRCs are still not checked. A page that is refused is not added; strips of it that were already written stay in the file as bytes nothing refers to.
+
+**Measured: a 19,200 x 14,400 RGB page (829,440,000 bytes of pixels, a 32,924,100 byte PNG) added by `AddPngPageAsync`.** "Before" is origin/master (095d74d) with the same report added, run once. "After" is three runs, one process each. The peak is the whole process's peak working set, and it includes the PNG file the caller holds in memory.
+
+| | peak working set | CPU | wall | TIFF bytes |
+|---|---|---|---|---|
+| before | 2,592 MiB | 4.1 s | 4.1 s | 33,158,630 |
+| after | 161 MiB (all three runs) | 4.4 / 4.5 / 4.7 s | 4.5 / 5.2 / 5.6 s | 33,156,066 |
+
+All 14,400 rows (225 strips) of the new TIFF read back equal to the drawing.
+
+**More than 2 GiB of pixels, once:** a 28,800 x 28,800 RGB PNG (2,488,320,000 bytes of pixels, a 93,307,444 byte file) was written in full: a TIFF of 94,380,122 bytes, peak working set 405 MiB, CPU 7.8 s, wall 7.5 s. All 28,800 rows (450 strips) read back equal to the drawing.
+
+Machine: Intel Core i7-10700 (8 cores, 16 logical processors), 64 GB, Windows 11 Pro x64. It was not quiet: other pilot jobs ran at the same time (TianWen, pilot and PDF.Lib builds and tests), and the job queue reported about 3.4 to 4.8 cores in use by work outside pilot, so the CPU and wall times are not clean timings. The commands that repeat these runs are in the summary comment of `benchmarks/SharpAstro.Codecs.Benchmarks/TiffPngPageReport.cs`.
+
 ## 4.9
 
 **Raster: a `CoverageMask` can hold a band of rows of a larger picture** (Codecs #148). `new CoverageMask(width, height, top)` holds rows `top` to `top + height - 1`, `Top` says which, and `PolygonRasterizer.FillInto` sweeps only those rows in the picture's own coordinates, so a picture drawn a band at a time has bit for bit the coverage and pixels of the picture drawn whole. `Row`, `MaxRow` and `MaxPixel` take the picture's row number; `FlushTo` composites onto an image holding the same rows. Additive: with `Top` 0 no pixel moves and every earlier member keeps its signature. Code that walks `0..Height - 1` over a mask must add `Top` once it is handed one with a top.
