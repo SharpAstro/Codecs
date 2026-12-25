@@ -32,7 +32,7 @@ public class Jpeg2000ResourceLimitTests
     private static string FixtureDirectory =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000");
 
-    private static byte[] Fixture(string name) =>
+    internal static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(FixtureDirectory, name + ".j2k"));
 
     /// <summary>
@@ -41,7 +41,7 @@ public class Jpeg2000ResourceLimitTests
     /// to a few hundred bytes of real packets, which is exactly the shape of a
     /// decompression bomb: enormous declared work, negligible input.
     /// </summary>
-    private static byte[] WithDeclaredSize(string fixture, uint width, uint height)
+    internal static byte[] WithDeclaredSize(string fixture, uint width, uint height)
     {
         var bytes = Fixture(fixture);
 
