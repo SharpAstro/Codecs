@@ -14,6 +14,10 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.15
+
+**Raster: a band `CoverageMask` can move to another top (Codecs #151).** `CoverageMask.MoveTo(int top)` makes an existing mask hold the rows `top` to `top + Height - 1` of the picture, with its own array kept, so a page drawn band by band needs one mask instead of a new `float[width * height]` for every band. It throws `ArgumentOutOfRangeException` for a negative top or one above `int.MaxValue - Height`, and `InvalidOperationException` while the mask holds coverage that was not flushed. `PolygonRasterizer.FillInto` also no longer allocates on each call for its edge sort, so a warmed-up mask and rasterizer walk a page without allocating per band. Additive: no pixel of an existing call changes.
+
 ## 4.14
 
 **JPEG 2000: an image can be read a few rows at a time, without ever holding the whole of it (Codecs #142).** `Jpeg2000RowReader.Open(data, reduce)` takes a raw codestream or a JP2 file and reads it top to bottom: `ReadRows` gives the next rows as the samples `Decode` gives, and `ReadRowsRgba8` as `DecodeRgba8`'s RGBA (`CanReadRgba8` says whether the image is one it takes). `reduce` leaves out the finest resolution levels as `Decode`'s does. The rows are byte for byte the whole decode's, however they are cut into batches. It refuses what `Decode` refuses, with the same exception type, at `Open` and before any code-block is decoded.
