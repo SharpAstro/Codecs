@@ -284,7 +284,44 @@ public static partial class Jpeg2000Decoder
     /// component is in <see cref="Integers"/>, a 9/7 one in <see cref="Reals"/>, the other slot null.
     /// </summary>
     /// <param name="IctPending">The 9/7 colour transform is still to be applied (the RGBA8 path fuses it).</param>
-    internal sealed record Planes(int[]?[] Integers, float[]?[] Reals, Rect Bounds, int BitDepth, bool IctPending);
+    internal readonly record struct Planes(int[]?[] Integers, float[]?[] Reals, Rect Bounds, int BitDepth, bool IctPending);
+
+    /// <summary>
+    /// <paramref name="reduce"/> capped to what the image can be reduced by. A component can have its own number of
+    /// decomposition levels (COC), and every component must come out the same size, so the reduction is capped by the
+    /// one with the fewest.
+    /// </summary>
+    private static int CapReduce(CodestreamHeader header, int reduce)
+    {
+        var levels = int.MaxValue;
+        foreach (var coding in header.ComponentCoding) levels = Math.Min(levels, coding.DecompositionLevels);
+        return Math.Min(reduce, levels);
+    }
+
+    /// <summary>One decode's sample allowance, scaled to the declared image.</summary>
+    private static Jpeg2000SampleBudget NewBudget(SizMarker siz) =>
+        new(Jpeg2000Limits.BudgetFor(siz.Width, siz.Height, siz.Components.Length));
+
+    /// <summary>Every component's geometry at <paramref name="reduce"/> levels down, charged to the budget.</summary>
+    private static TileComponent[] BuildComponents(
+        CodestreamHeader header, int reduce, Jpeg2000SampleBudget budget, bool deferBandArrays)
+    {
+        var components = new TileComponent[header.Siz.Components.Length];
+        for (var c = 0; c < components.Length; c++)
+        {
+            components[c] = TileComponent.Build(
+                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce, deferBandArrays);
+        }
+
+        return components;
+    }
+
+    /// <summary>The charge for a component's reconstructed samples, made as the component is reconstructed.</summary>
+    private static void ChargeDecodedPlane(Jpeg2000SampleBudget budget, TileComponent tile)
+    {
+        var bounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
+        budget.Charge(bounds.Width, bounds.Height);
+    }
 
     /// <summary>
     /// Header to wavelet: tier-2 over the tile-part, then each component's tier-1 and inverse wavelet, then the
@@ -296,15 +333,8 @@ public static partial class Jpeg2000Decoder
         bool deferIct, DecodeArrays? kept = null)
     {
         var siz = header.Siz;
-
-        // A component can have its own number of decomposition levels (COC), and every component
-        // must come out the same size, so the reduction is capped by the one with the fewest.
-        var levels = int.MaxValue;
-        foreach (var coding in header.ComponentCoding) levels = Math.Min(levels, coding.DecompositionLevels);
-        reduce = Math.Min(reduce, levels);
-
-        var budget = new Jpeg2000SampleBudget(
-            Jpeg2000Limits.BudgetFor(siz.Width, siz.Height, siz.Components.Length));
+        reduce = CapReduce(header, reduce);
+        var budget = NewBudget(siz);
 
         // Cut 6: a component's band arrays and the wavelet's spare buffer are handed to the next component (see
         // DecodeArrays), so they are allocated once per decode, not once per component. With a scratch the lists are
@@ -315,13 +345,7 @@ public static partial class Jpeg2000Decoder
 
         var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
         if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
-        var components = new TileComponent[siz.Components.Length];
-        for (var c = 0; c < components.Length; c++)
-        {
-            components[c] = TileComponent.Build(
-                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce,
-                deferBandArrays: arrays is not null);
-        }
+        var components = BuildComponents(header, reduce, budget, deferBandArrays: arrays is not null);
 
         var part = header.TileParts[0];
         var tilePartData = data.Slice(part.Start, part.Length);
@@ -392,8 +416,7 @@ public static partial class Jpeg2000Decoder
             var tWavelet = stats is null ? 0 : Stopwatch.GetTimestamp();
             tier1Ticks += tWavelet - tBlocks;
 
-            var decodedBounds = tile.Resolutions[tile.DecodedResolutions - 1].Bounds;
-            budget.Charge(decodedBounds.Width, decodedBounds.Height);
+            ChargeDecodedPlane(budget, tile);
             if (inPlace)
             {
                 // The plane is the component's result; the bands' windows into it are dropped with the tile.
@@ -521,8 +544,6 @@ public static partial class Jpeg2000Decoder
     /// <param name="reals">Each irreversible component's samples, null for a reversible one.</param>
     internal static Jpeg2000Image LevelShift(int[]?[] integers, float[]?[] reals, Rect bounds, int bitDepth)
     {
-        var shift = 1 << (bitDepth - 1);
-        var maximum = (1 << bitDepth) - 1;
         var count = integers.Length;
         // A plane may be longer than the image (a scratch's array of a size a little larger, Jpeg2000Scratch): only
         // its first width x height samples are the image's.
@@ -532,6 +553,19 @@ public static partial class Jpeg2000Decoder
         // array need not be zeroed first when the cut is on.
         var length = checked((int)((long)bounds.Width * bounds.Height * count));
         var output = InverseWavelet.Level >= 5 ? GC.AllocateUninitializedArray<ushort>(length) : new ushort[length];
+        LevelShiftInto(integers, reals, pixels, bitDepth, output);
+        return new Jpeg2000Image(bounds.Width, bounds.Height, bitDepth, output, count);
+    }
+
+    /// <summary>
+    /// <see cref="LevelShift"/> into a caller's span of <paramref name="pixels"/> times <c>integers.Length</c> samples,
+    /// of the first <paramref name="pixels"/> samples of each plane.
+    /// </summary>
+    internal static void LevelShiftInto(int[]?[] integers, float[]?[] reals, int pixels, int bitDepth, Span<ushort> output)
+    {
+        var shift = 1 << (bitDepth - 1);
+        var maximum = (1 << bitDepth) - 1;
+        var count = integers.Length;
         for (var c = 0; c < count; c++)
         {
             if (integers[c] is { } plane)
@@ -551,14 +585,12 @@ public static partial class Jpeg2000Decoder
                 throw new InvalidOperationException($"JPEG 2000: component {c} has neither integer nor real samples.");
             }
         }
-
-        return new Jpeg2000Image(bounds.Width, bounds.Height, bitDepth, output, count);
     }
 
     /// <summary>The reference rounding, shift and clamp of one 9/7 component into its slots of the interleaved output.</summary>
     /// <param name="samples">How many of <paramref name="real"/>'s values are the image's; all of them when negative.</param>
     internal static void ConvertRealScalar(
-        float[] real, ushort[] output, int component, int components, int shift, int maximum, int samples = -1)
+        float[] real, Span<ushort> output, int component, int components, int shift, int maximum, int samples = -1)
     {
         var n = samples < 0 ? real.Length : samples;
         for (int i = 0, o = component; i < n; i++, o += components)
@@ -576,7 +608,7 @@ public static partial class Jpeg2000Decoder
     /// </summary>
     /// <param name="samples">How many of <paramref name="real"/>'s values are the image's; all of them when negative.</param>
     internal static void ConvertReal(
-        float[] real, ushort[] output, int component, int components, int shift, int maximum, int samples = -1)
+        float[] real, Span<ushort> output, int component, int components, int shift, int maximum, int samples = -1)
     {
         var n = samples < 0 ? real.Length : samples;
         const int block = 256;
