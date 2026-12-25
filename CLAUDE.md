@@ -886,7 +886,7 @@ written once, no second array). Rules that hold for all of them:
 - **The facade's `TryDecode` has no scratch overload** and no reduce: `ToRaster(data, reduce)` is internal for the tests
   and the benchmark.
 
-### A component a row at a time (Codecs #142, internal)
+### A component a row at a time, and `Jpeg2000RowReader` (Codecs #142)
 
 `ComponentRows<T>` gives one tile-component's samples at the decoded resolution top to bottom, before the level shift and
 the component transform, bit for bit what the whole-plane reconstruction leaves (`Jpeg2000ComponentRowsTests`). Each
@@ -898,7 +898,7 @@ a change to either belongs in both. The whole decodes do not use it: they are th
 **`Jpeg2000RowReader` (public, 4.14) is that engine for every component**, and the whole decode is its reference:
 `Jpeg2000RowReaderTests` compares every outcome with `Decode`'s and `DecodeRgba8`'s.
 
-- **What is held:** the rings and block-row windows above, the code-block bookkeeping, and a strip of 8 rows a component
+- **What is held:** the rings and block-row windows above, the code-block bookkeeping, and a strip of 8 rows a component (fewer for a lower image)
   into which a call copies each component's finished rows. The colour transform and the pixel passes (`LevelShiftInto`,
   `WriteRgba8`) run over the strips, so they never write a row the wavelet still reads.
 - **When a ring row is released:** a row is handed out only after the last lifting step that reads or writes it has run

@@ -18,7 +18,7 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 **JPEG 2000: an image can be read a few rows at a time, without ever holding the whole of it (Codecs #142).** `Jpeg2000RowReader.Open(data, reduce)` takes a raw codestream or a JP2 file and reads it top to bottom: `ReadRows` gives the next rows as the samples `Decode` gives, and `ReadRowsRgba8` as `DecodeRgba8`'s RGBA (`CanReadRgba8` says whether the image is one it takes). `reduce` leaves out the finest resolution levels as `Decode`'s does. The rows are byte for byte the whole decode's, however they are cut into batches. It refuses what `Decode` refuses, with the same exception type, at `Open` and before any code-block is decoded.
 
-What it holds follows the width, not the height: one row of code-blocks a subband, a few rows of each resolution level and a strip of eight rows a component. No code-block is decoded twice. The whole decodes give the same pixels as before and take the same time.
+What it holds follows the width, not the height: one row of code-blocks a subband, a few rows of each resolution level and a strip of up to eight rows a component. No code-block is decoded twice. The whole decodes give the same pixels as before and take the same time.
 
 **Measured** on a 7,200 x 5,400 RGB 9/7 JP2 of 5,831,816 bytes (the recipe is in `Jpeg2000RowsReport`), `--jpeg2000-rows-report --all --runs=5`, medians. Intel i7-10700, Windows 11 x64, .NET 10, each job limited to 4 logical processors, run as a pilot benchmark (no other pilot job beside it). The rows modes use one buffer of 512 rows. CPU and wall are of the decoding, the peak is the whole process's.
 

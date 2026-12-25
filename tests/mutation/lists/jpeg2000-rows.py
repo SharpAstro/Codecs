@@ -28,6 +28,8 @@ M = [
  ('the RGBA path applies the irreversible colour transform twice', R, 'codecs',
   'if (_multipleComponentTransform && !ictPending) engine.Transform(pixels);',
   'if (_multipleComponentTransform) engine.Transform(pixels);'),
+ ('the strips are eight rows high however low the image is', R, 'codecs',
+  'var strip = width * Math.Min(StripRows, ', 'var strip = width * Math.Max(StripRows, '),
  ('the reduction is not capped to the levels there are', S, 'codecs',
   'reduce = CapReduce(header, reduce);', ''),
  ('every image is said to have RGBA8 rows', S, 'codecs',

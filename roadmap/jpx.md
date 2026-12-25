@@ -577,7 +577,7 @@ The old 9/7 "high half read at half of the width" entry was invisible at origin 
 
 `Jpeg2000RowReader`, 4.14. It goes down an image in order on `ComponentRows`, and the whole decode is its reference (every row byte for byte).
 
-**What is held:** one row of code-blocks a subband, a ring of rows a resolution level (6 for the 9/7, 4 for the 5/3), a strip of eight rows a
+**What is held:** one row of code-blocks a subband, a ring of rows a resolution level (6 for the 9/7, 4 for the 5/3), a strip of up to eight rows a
 component and the code-block bookkeeping. So it follows the width, not the height. The file itself and the caller's buffer come on top.
 
 **Measured** on the issue's shape, 7,200 x 5,400 RGB 9/7, 5,831,816 bytes (recipe in `Jpeg2000RowsReport`), five runs a mode, one process each,

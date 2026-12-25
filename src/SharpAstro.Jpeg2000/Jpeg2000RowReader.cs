@@ -213,7 +213,8 @@ public sealed class Jpeg2000RowReader : IDisposable
 
             Tier1 = new Tier1BlockRows(setup.TilePart, new BlockState());
             BlockRowLoader load = Tier1.Load;
-            var strip = checked(width * StripRows);
+            // No taller than the image: for a very wide one a few rows high, fixed strips would be many times its samples.
+            var strip = width * Math.Min(StripRows, setup.Components[0].Resolutions[setup.Components[0].DecodedResolutions - 1].Bounds.Height);
             for (var c = 0; c < count; c++)
             {
                 var tile = setup.Components[c];
