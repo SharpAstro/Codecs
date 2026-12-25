@@ -24,14 +24,14 @@ What it holds follows the width, not the height: one row of code-blocks a subban
 
 | mode | reduce | CPU s | wall s | peak working set MiB |
 |---|---|---|---|---|
-| `Decode` | 0 | 2.39 | 2.33 | 714 |
-| `DecodeRgba8` | 0 | 2.20 | 2.15 | 640 |
-| `ReadRows`, 512 rows | 0 | 2.22 | 2.10 | 85 |
-| `ReadRowsRgba8`, 512 rows | 0 | 2.11 | 2.00 | 78 |
-| `Decode` | 1 | 0.97 | 0.93 | 213 |
-| `DecodeRgba8` | 1 | 0.94 | 0.88 | 195 |
-| `ReadRows`, 512 rows | 1 | 0.94 | 0.83 | 66 |
-| `ReadRowsRgba8`, 512 rows | 1 | 0.91 | 0.80 | 62 |
+| `Decode` | 0 | 2.25 | 2.18 | 714 |
+| `DecodeRgba8` | 0 | 2.11 | 2.07 | 639 |
+| `ReadRows`, 512 rows | 0 | 2.19 | 2.09 | 84 |
+| `ReadRowsRgba8`, 512 rows | 0 | 2.08 | 1.96 | 77 |
+| `Decode` | 1 | 1.00 | 0.93 | 212 |
+| `DecodeRgba8` | 1 | 0.92 | 0.86 | 194 |
+| `ReadRows`, 512 rows | 1 | 0.94 | 0.81 | 64 |
+| `ReadRowsRgba8`, 512 rows | 1 | 0.91 | 0.81 | 61 |
 
 The whole decode against the build before this release (`--jpeg2000-report --runs=31`, four alternating pairs, the Internet Archive scan, median of each build's four, new / old): 150.6 / 149.8 ms at full size, 46.1 / 46.1 ms at reduce 1, 16.9 / 17.1 ms at reduce 2, with the same bytes allocated. The level shift and clamp stage alone reads about 2.5% higher at full size and reduce 1, which is inside the spread of the totals.
 
