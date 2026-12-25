@@ -17,12 +17,17 @@ namespace SharpAstro.Codecs.Benchmarks;
 /// process of its own, one after the other, and prints the medians.</item>
 /// </list>
 /// <para><b>The input</b> is not committed. It is the Internet Archive scan fixture made large, with Pillow 12.3
-/// (OpenJPEG 2.5.4):</para>
+/// (OpenJPEG 2.5.4) and numpy 2.5. The scan is smooth, so resized alone it saves as only 1.7 MB; noise of sigma 2 with a
+/// fixed seed brings it to the rate's 5,831,816 bytes:</para>
 /// <code>
+/// import numpy as np
 /// from PIL import Image
 /// Image.MAX_IMAGE_PIXELS = None
 /// im = Image.open("tests/SharpAstro.Codecs.Tests/Fixtures/jpeg2000-lossy/ia-addresssettingfo01miss-p1-large.jp2")
-/// im.convert("RGB").resize((7200, 5400), Image.LANCZOS).save(
+/// base = np.asarray(im.convert("RGB").resize((7200, 5400), Image.LANCZOS), dtype=np.int16)
+/// rng = np.random.default_rng(142)
+/// noise = np.rint(rng.standard_normal(base.shape, dtype=np.float32) * 2.0).astype(np.int16)
+/// Image.fromarray(np.clip(base + noise, 0, 255).astype(np.uint8)).save(
 ///     "a.jp2", quality_mode="rates", quality_layers=[20], irreversible=True)
 /// </code>
 /// <para>Then:</para>

@@ -573,3 +573,29 @@ level's width (14 tests), read with the level's origin (36 tests). The other nin
 The old 9/7 "high half read at half of the width" entry was invisible at origin 0 (the two widths agree there); the fixtures at non-zero origins
 (`origin*`, `rgb-origin3x5`, `lossy97-*origin*`) are what lets the origin-dependent entries be seen.
 
+## Rows (Codecs #142)
+
+`Jpeg2000RowReader`, 4.14. It goes down an image in order on `ComponentRows`, and the whole decode is its reference (every row byte for byte).
+
+**What is held:** one row of code-blocks a subband, a ring of rows a resolution level (6 for the 9/7, 4 for the 5/3), a strip of eight rows a
+component and the code-block bookkeeping. So it follows the width, not the height. The file itself and the caller's buffer come on top.
+
+**Measured** on the issue's shape, 7,200 x 5,400 RGB 9/7, 5,831,816 bytes (recipe in `Jpeg2000RowsReport`), five runs a mode, one process each,
+medians; i7-10700, Windows 11 x64, .NET 10, 4 logical processors, run as a pilot benchmark (no other pilot job beside it):
+
+| mode | reduce | CPU s | wall s | peak working set MiB |
+|---|---|---|---|---|
+| whole | 0 | 2.39 | 2.33 | 714 |
+| whole-rgba | 0 | 2.20 | 2.15 | 640 |
+| rows512 | 0 | 2.22 | 2.10 | 85 |
+| rows512-rgba | 0 | 2.11 | 2.00 | 78 |
+| whole | 1 | 0.97 | 0.93 | 213 |
+| whole-rgba | 1 | 0.94 | 0.88 | 195 |
+| rows512 | 1 | 0.94 | 0.83 | 66 |
+| rows512-rgba | 1 | 0.91 | 0.80 | 62 |
+
+The issue's bounds were a peak under 220 MiB and at most 1.2 times the CPU of a whole decode; full size reads 85 MiB and 0.93 times (RGBA 0.96).
+`--mode=verify` found every row equal to `Decode`'s and `DecodeRgba8`'s at reduce 0 and 1.
+
+**What was tried and dropped:** nothing at measurement. The reader met both bounds as first written, so it was not changed. It runs on one
+thread. One false lead: with 9 warm runs the whole decode at reduce 2 read 1.4 ms slower than the build before; with 31 it did not.
