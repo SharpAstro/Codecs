@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SharpAstro.Heif\SharpAstro.Heif.csproj" />
+    <ProjectReference Include="..\..\src\SharpAstro.Jbig2\SharpAstro.Jbig2.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Jpeg\SharpAstro.Jpeg.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Jpeg2000\SharpAstro.Jpeg2000.csproj" />
     <ProjectReference Include="..\..\src\SharpAstro.Jxl\SharpAstro.Jxl.csproj" />
@@ -39,6 +40,8 @@
     <!-- The Internet Archive scan and its crop (Codecs #114), linked from the test fixtures so they are not duplicated. -->
     <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-large.jp2" Link="jpeg2000\ia-large.jp2" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1-crop512.jp2" Link="jpeg2000\ia-crop512.jp2" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The committed JBIG2 fixtures, for the jbig2-report switch; linked so they are not duplicated. -->
+    <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jbig2\*.jb2" Link="jbig2\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="jpeg2000-inputs\ia-*.jp2" Link="jpeg2000\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tests\SharpAstro.Codecs.Tests\Fixtures\jpeg2000-lossy\ia-addresssettingfo01miss-p1.jp2" Link="jpeg2000\ia-819x1359.jp2" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

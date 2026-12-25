@@ -430,10 +430,37 @@ Jbig2Decoder        (public: Decode(embedded, globals, w, h) / DecodeFile / TryR
   → TextRegionDecoder       (§6.4: strip layout, REFCORNER/TRANSPOSED, per-instance refine)
   →   ArithIntDecoder       (Annex A: the integer + symbol-ID coders every number uses)
   → HalftoneDecoder         (§6.6/§6.7: pattern dictionary + Gray-coded bitplanes)
-  → Jbig2Bitmap     (byte-per-pixel bilevel + OR/AND/XOR/XNOR/REPLACE composition)
-Jbig2Image          (public result: Bits = 1 byte/pixel, 1 = black; ToGray8 / ToRaster)
+  → IJbig2RowSink   (generic + MMR hand each finished byte row to a struct sink: onto the page, into a packed
+                     bitmap, into a grey plane; the generic decoder keeps only the rows it can still read)
+  → Jbig2PackedBitmap (every bitmap the decoder keeps: page, symbols, text and halftone canvases, patterns,
+                     intermediate regions, refinement references; one bit a pixel, byte-aligned rows, padding bits
+                     zero, OR/AND/XOR/XNOR/REPLACE)
+  → Jbig2RowScratch (the byte rows a decode works in, reused across a dictionary's or text region's glyphs)
+Jbig2Image          (public result, holding the packed page: CopyRows / CopyRowsToGray8; Bits = 1 byte/pixel,
+                     1 = black, unpacked on first use; ToGray8 / ToRaster read the packed page)
 Jbig2ImageDecoder   (IImageDecoder courtesy adapter, standalone .jb2 only)
 ```
+
+### A page is held at one bit a pixel (4.13, Codecs #143)
+
+- **`Jbig2PackedBitmap`** is the only bitmap the shipped decoder keeps (the byte-a-pixel `Jbig2Bitmap` lives in the tests,
+  as the raster of their builders and per-pixel references). Rows are **byte** aligned (stride `(Width + 7) / 8`), not
+  word aligned, so a bitmap never takes more than a byte a pixel even one pixel wide and very high. Pixel x is bit
+  `x & 7` of its byte, least significant first, and **the padding bits past the width are zero after every operation**:
+  `Fill` and every combine keep them so (XNOR is the one that would set them).
+- **Region decoders work in byte rows and hand each finished one to a sink.** The generic decoder keeps a ring of
+  `RingRows`: the current row and as many above it as the template and the AT pixels reach (at most 129), **capped by
+  the region's height**, so a region 4 million pixels wide and one row high holds one row however far up its AT pixel
+  points. A ring slot is cleared before it is reused, because an AT pixel at or right of the current one must read
+  white, and so must any pixel not decoded yet (below the current row, which only an invalid stream names). A TPGDON
+  typical row is copied from the ring and flagged `repeated`, so a sink can reuse what it packed.
+- **A page refinement reads a crop of the page** taken before its first row, since it writes over what it reads.
+- **A refinement unpacks its reference at most `ReferenceChunk` (65,536) columns at a time** and carries its template
+  windows across the joins: three whole rows as wide as the region took four bytes a pixel for a region one row high.
+- **`CopyRows` / `CopyRowsToGray8` are the way to read a large page**, a band at a time. `ToGray8`, `ExpandToGray8`,
+  `ToRaster` and the facade read the packed page. **`Bits` costs a byte a pixel**: its first call unpacks the whole page
+  and keeps the array.
+- **`tests/mutation/lists/jbig2-packed.py`** holds the packed code's deliberate bugs; run two or three with `--only`.
 
 Two invariants worth not breaking:
 
@@ -565,7 +592,7 @@ the committed fixtures found this immediately: flipping four bytes of a region's
 127-byte file declare 536 million pixels, and a hand-built worst case reached **2 GiB and 20+
 seconds of CPU from 82 input bytes** — while the page it composited onto was 32×16, so every one of
 those pixels was clipped away. The old ceiling of `1L << 31` was also off by one: an area of exactly
-2^31 passed a `>` test and then overflowed the `checked` multiply in `Jbig2Bitmap`, so a malformed
+2^31 passed a `>` test and then overflowed the `checked` multiply of the byte-a-pixel bitmap of the time, so a malformed
 stream surfaced as `OverflowException` — and `Jbig2ImageDecoder.TryDecode` did not catch that, nor
 `OutOfMemoryException`, so both escaped a `bool`-returning `Try` method and the facade
 (`ImageCodecs.TryDecode` delegates with no catch of its own).
@@ -574,7 +601,8 @@ stream surfaced as `OverflowException` — and `Jbig2ImageDecoder.TryDecode` did
 decision per row, so "pixels must be proportional to coded bytes" would reject ordinary faxes.
 What works instead is two limits in `Jbig2Limits.cs`:
 
-- **`MaxBitmapPixels` (2^28)** — any single bitmap, enforced in the `Jbig2Bitmap` constructor. That
+- **`MaxBitmapPixels` (2^28)** — any single bitmap, enforced by `Jbig2Limits.CheckBitmap` in the
+  `Jbig2PackedBitmap` constructor (and the tests' `Jbig2Bitmap`), and by the row decoders before they allocate. That
   placement is load-bearing: **symbol dictionaries never touch region info**, since §6.5 accumulates
   a glyph's width and height from coded deltas with nothing but `> 0` on them, so a one-symbol
   dictionary could otherwise name a 46000×46000 glyph. 2^28 admits a 1200 dpi A4 (≈139 Mpixels)
@@ -593,7 +621,10 @@ The asymmetry worth knowing: in the **PDF path the budget is anchored to the cal
 such anchor**, because the page size is itself read from the page-information segment. So a hostile
 `.jb2` can still declare a large-but-legal page and get a proportionate budget: measured residual is
 **≈3.7 s and ≈475 MiB from 127 bytes** (a 16711712×16 page — an absurd shape, but its *area* is
-inside 1200-dpi-scan territory). That floor is inherent to supporting large scans at all; a caller
+inside 1200-dpi-scan territory). Those figures were measured at 3.8, when the page was a byte a pixel; since 4.13 it
+is a bit a pixel and that page takes less memory (the time is decisions, which packing does not change). That is not so
+for every shape: a region only a few rows high is still decoded in byte rows as wide as it is, so one kept as an
+intermediate region can take an eighth more than it did. That floor is inherent to supporting large scans at all; a caller
 wanting a harder ceiling should pass smaller dimensions or impose its own timeout. Down from
 unbounded, not down to zero — `Jbig2ResourceLimitTests` states it as measured rather than implying
 the problem is gone.
@@ -1509,16 +1540,17 @@ reproduces the source pixels exactly), and jpegenc emits byte-identical JPEG at 
 The jpegenc agreement is not luck — `-ffp-contract=off` in its build script is load-bearing, since
 otherwise clang fuses the DCT multiply-adds into FMAs that round differently per target.
 
-Local and CI skip counts should now match at **7** (the five `RegenerateGolden` opt-ins -- JPEG
-decode/encode and WebP still/animation/lossless encoder -- and two JXR header tests), given a dev box with every
-oracle present. They previously differed — local 4, CI 56 — purely because a dev box has
+Local and CI skip counts should now match at **8** (the five `RegenerateGolden` opt-ins -- JPEG
+decode/encode and WebP still/animation/lossless encoder -- two JXR header tests, and the opt-in
+`Jbig2LargePageInputs.WriteLargePages`, which writes the JBIG2 benchmark's large pages when `JBIG2_LARGE_DIR` names a
+folder), given a dev box with every oracle present. They previously differed — local 4, CI 56 — purely because a dev box has
 `Oracle/bin/` populated and CI built nothing.
 
 The Canon HEIF/CR3 tests (`HeifCanonFileTests`, `HevcDecoderOracleTests`) and the phone-file tests
 (`HeifPhoneFileTests`: two iPhone 13 Pro, two Samsung Galaxy and a Xiaomi HEIC, open-licence files from test
 repositories) are a separate case: their INPUT is fetched, not their oracle (`fetch-heif-external.sh`; the
 Canon files have no licence, the phone files only their source repository's), so
-they `Assert.SkipUnless` the file and skip in CI under `REQUIRE_ORACLES` too. CI's skip count is the 7
+they `Assert.SkipUnless` the file and skip in CI under `REQUIRE_ORACLES` too. CI's skip count is the 8
 above plus those.
 
 Related knobs: `OPJ_HOME=<prefix>` points the JPEG 2000 oracle at a prefix containing

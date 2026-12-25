@@ -73,7 +73,7 @@ public static class Jbig2Decoder
                 $"A {width}x{height} page is {(long)width * height:N0} pixels, past the " +
                 $"{Jbig2Limits.MaxBitmapPixels:N0} this decoder will allocate for one bitmap.");
 
-        var state = new DecodingState(new Jbig2Bitmap(width, height));
+        var state = new DecodingState(new Jbig2PackedBitmap(width, height));
 
         // Globals carry segment definitions shared by several images in one PDF;
         // they are processed as a prefix of the image's own segment stream, and
@@ -86,7 +86,7 @@ public static class Jbig2Decoder
 
         ProcessStream(embedded, ReadSequential(embedded), state, targetPage: 0);
 
-        return new Jbig2Image(width, height, state.Page.Data);
+        return new Jbig2Image(state.Page);
     }
 
     /// <summary>
@@ -108,10 +108,10 @@ public static class Jbig2Decoder
         if (!TryFindPageSize(body, segments, out var width, out var height))
             throw new InvalidDataException("JBIG2: file has no page information segment for page 1, or its height is indeterminate.");
 
-        var state = new DecodingState(new Jbig2Bitmap(width, height));
+        var state = new DecodingState(new Jbig2PackedBitmap(width, height));
         ProcessStream(body, segments, state, targetPage: 1);
 
-        return new Jbig2Image(width, height, state.Page.Data);
+        return new Jbig2Image(state.Page);
     }
 
     /// <summary>
@@ -266,19 +266,19 @@ public static class Jbig2Decoder
     /// corrects — so the results have to outlive the segment that produced them,
     /// keyed by segment number.
     /// </summary>
-    private sealed class DecodingState(Jbig2Bitmap page)
+    private sealed class DecodingState(Jbig2PackedBitmap page)
     {
         // Three lookups keyed by segment number, all written once per producing
         // segment and read by the segments that name it. They are fields rather
         // than properties because nothing outside this class touches them, and
         // handing out a live Dictionary would advertise more than the two
         // operations below.
-        private readonly Dictionary<uint, Jbig2Bitmap> _intermediateRegions = [];
-        private readonly Dictionary<uint, Jbig2Bitmap[]> _symbolDictionaries = [];
-        private readonly Dictionary<uint, Jbig2Bitmap[]> _patternDictionaries = [];
+        private readonly Dictionary<uint, Jbig2PackedBitmap> _intermediateRegions = [];
+        private readonly Dictionary<uint, Jbig2PackedBitmap[]> _symbolDictionaries = [];
+        private readonly Dictionary<uint, Jbig2PackedBitmap[]> _patternDictionaries = [];
 
-        /// <summary>The page being composited onto.</summary>
-        public Jbig2Bitmap Page { get; } = page;
+        /// <summary>The page being composited onto, one bit a pixel.</summary>
+        public Jbig2PackedBitmap Page { get; } = page;
 
         /// <summary>
         /// The pixel allowance for this whole decode, sized from the page — the one
@@ -292,15 +292,15 @@ public static class Jbig2Decoder
         public bool Composited { get; set; }
 
         /// <summary>Records an intermediate region (§7.4.1.1), for a later refinement region to name.</summary>
-        public void StoreIntermediateRegion(uint segment, Jbig2Bitmap bitmap) =>
+        public void StoreIntermediateRegion(uint segment, Jbig2PackedBitmap bitmap) =>
             _intermediateRegions[segment] = bitmap;
 
         /// <summary>Records a symbol dictionary's exported symbols.</summary>
-        public void StoreSymbols(uint segment, Jbig2Bitmap[] symbols) =>
+        public void StoreSymbols(uint segment, Jbig2PackedBitmap[] symbols) =>
             _symbolDictionaries[segment] = symbols;
 
         /// <summary>Records a pattern dictionary's dither patterns.</summary>
-        public void StorePatterns(uint segment, Jbig2Bitmap[] patterns) =>
+        public void StorePatterns(uint segment, Jbig2PackedBitmap[] patterns) =>
             _patternDictionaries[segment] = patterns;
 
         /// <summary>
@@ -308,9 +308,9 @@ public static class Jbig2Decoder
         /// refers to, in referred-to order — which is the order §6.5.8.2.3 numbers
         /// them in, so it is load-bearing rather than incidental.
         /// </summary>
-        public Jbig2Bitmap[] GatherSymbols(SegmentHeader segment)
+        public Jbig2PackedBitmap[] GatherSymbols(SegmentHeader segment)
         {
-            var symbols = new List<Jbig2Bitmap>();
+            var symbols = new List<Jbig2PackedBitmap>();
             foreach (var referred in segment.ReferredTo)
                 if (_symbolDictionaries.TryGetValue(referred, out var exported))
                     symbols.AddRange(exported);
@@ -319,13 +319,13 @@ public static class Jbig2Decoder
         }
 
         /// <summary>The patterns a halftone region draws from, or null when it names no dictionary.</summary>
-        public Jbig2Bitmap[]? FindPatterns(SegmentHeader segment) => FindFirst(_patternDictionaries, segment);
+        public Jbig2PackedBitmap[]? FindPatterns(SegmentHeader segment) => FindFirst(_patternDictionaries, segment);
 
         /// <summary>
         /// The intermediate region a refinement segment corrects, or null when it
         /// refines the page instead.
         /// </summary>
-        public Jbig2Bitmap? FindIntermediateRegion(SegmentHeader segment) =>
+        public Jbig2PackedBitmap? FindIntermediateRegion(SegmentHeader segment) =>
             FindFirst(_intermediateRegions, segment);
 
         /// <summary>
@@ -371,24 +371,46 @@ public static class Jbig2Decoder
 
             case SegmentType.ImmediateGenericRegion:
             case SegmentType.ImmediateLosslessGenericRegion:
-                Compose(state, DecodeGenericRegion(data, state.Budget, out var genericInfo), genericInfo);
+            {
+                // Row by row into the page. A stream that fails part way throws, and the page is dropped with it.
+                var header = ReadGenericRegionHeader(data);
+                var compose = new Jbig2ComposeSink(state.Page, header.Info);
+                DecodeGenericRegion(data, header, state.Budget, ref compose);
+                state.Composited = true;
                 break;
+            }
 
             case SegmentType.IntermediateGenericRegion:
                 // Not composited onto the page: an intermediate region is an
                 // auxiliary buffer that some later refinement region names as its
                 // reference (§7.4.1.1).
-                state.StoreIntermediateRegion(segment.Number, DecodeGenericRegion(data, state.Budget, out _));
+            {
+                var header = ReadGenericRegionHeader(data);
+                var packed = new Jbig2PackedSink(header.Info.Width, header.Info.Height);
+                DecodeGenericRegion(data, header, state.Budget, ref packed);
+                state.StoreIntermediateRegion(segment.Number, packed.Bitmap);
                 break;
+            }
 
             case SegmentType.ImmediateRefinementRegion:
             case SegmentType.ImmediateLosslessRefinementRegion:
-                Compose(state, DecodeRefinementRegion(data, segment, state, out var refineInfo), refineInfo);
+            {
+                // Row by row into the page; a page refinement's reference is a copy taken before the first row.
+                var header = ReadRefinementRegionHeader(data, segment, state);
+                var compose = new Jbig2ComposeSink(state.Page, header.Info);
+                DecodeRefinementRegion(data, header, state.Budget, ref compose);
+                state.Composited = true;
                 break;
+            }
 
             case SegmentType.IntermediateRefinementRegion:
-                state.StoreIntermediateRegion(segment.Number, DecodeRefinementRegion(data, segment, state, out _));
+            {
+                var header = ReadRefinementRegionHeader(data, segment, state);
+                var packed = new Jbig2PackedSink(header.Info.Width, header.Info.Height);
+                DecodeRefinementRegion(data, header, state.Budget, ref packed);
+                state.StoreIntermediateRegion(segment.Number, packed.Bitmap);
                 break;
+            }
 
             case SegmentType.EndOfPage:
             case SegmentType.EndOfStripe:
@@ -436,7 +458,7 @@ public static class Jbig2Decoder
     }
 
     /// <summary>Merges a decoded region onto the page at the placement its region info gives.</summary>
-    private static void Compose(DecodingState state, Jbig2Bitmap region, RegionInfo info)
+    private static void Compose(DecodingState state, Jbig2PackedBitmap region, RegionInfo info)
     {
         state.Page.Combine(region, info.X, info.Y, info.Operator);
         state.Composited = true;
@@ -448,7 +470,7 @@ public static class Jbig2Decoder
     /// caller-supplied dimensions (embedded) or already consumed to size the
     /// bitmap (file).
     /// </summary>
-    private static void ApplyPageInformation(ReadOnlySpan<byte> data, Jbig2Bitmap page, bool composited)
+    private static void ApplyPageInformation(ReadOnlySpan<byte> data, Jbig2PackedBitmap page, bool composited)
     {
         if (data.Length < 19)
             throw new InvalidDataException("JBIG2: truncated page information segment.");
@@ -460,27 +482,40 @@ public static class Jbig2Decoder
         // one would be re-painting over decoded content; ignore it rather than
         // erase what has already been composited.
         if (defaultPixel != 0 && !composited)
-            page.Data.AsSpan().Fill(1);
+            page.Fill(black: true);
     }
 
-    /// <summary>Generic region segment (T.88 §7.4.6): region info, flags, AT pixels, then MQ-coded data.</summary>
-    private static Jbig2Bitmap DecodeGenericRegion(
-        ReadOnlySpan<byte> data, Jbig2PixelBudget budget, out RegionInfo info)
+    /// <summary>What precedes a generic region's coded data.</summary>
+    /// <param name="Info">The region information field.</param>
+    /// <param name="Flags">The generic region segment flags (T.88 §7.4.6.2).</param>
+    /// <param name="DataStart">Where the AT pixels (when MMR is 0) or the MMR data begin.</param>
+    private readonly record struct GenericRegionHeader(RegionInfo Info, byte Flags, int DataStart);
+
+    private static GenericRegionHeader ReadGenericRegionHeader(ReadOnlySpan<byte> data)
     {
         var position = 0;
         var region = Jbig2Segment.ReadRegionInfo(data, ref position);
-        info = region;
 
         if (position >= data.Length)
             throw new InvalidDataException("JBIG2: truncated generic region segment flags.");
 
         var flags = data[position++];
+        return new GenericRegionHeader(region, flags, position);
+    }
+
+    /// <summary>Generic region segment (T.88 §7.4.6): region info, flags, AT pixels, then MQ-coded data.</summary>
+    private static void DecodeGenericRegion<TSink>(
+        ReadOnlySpan<byte> data, GenericRegionHeader header, Jbig2PixelBudget budget, ref TSink sink)
+        where TSink : struct, IJbig2RowSink
+    {
+        var region = header.Info;
+        var position = header.DataStart;
+        var flags = header.Flags;
         var mmr = (flags & 0x01) != 0;
         var template = (flags >> 1) & 0x03;
         var typicalPrediction = (flags & 0x08) != 0;
         var extTemplate = (flags & 0x10) != 0;
 
-        Jbig2Bitmap bitmap;
         if (mmr)
         {
             // §7.4.6.3: the AT pixel list is present only when MMR is 0, so the
@@ -488,32 +523,39 @@ public static class Jbig2Decoder
             // TPGDON are required to be 0 here and mean nothing to T.6 coding —
             // a stream that sets them anyway still decodes to the right pixels,
             // so they are ignored rather than made fatal.
-            bitmap = MmrDecoder.Decode(data[position..], region.Width, region.Height, budget);
+            MmrDecoder.Decode(data[position..], region.Width, region.Height, budget, ref sink);
+            return;
         }
-        else
+
+        if (extTemplate)
+            throw new NotSupportedException("JBIG2: EXTTEMPLATE generic regions are not implemented yet.");
+
+        Span<sbyte> at = stackalloc sbyte[8];
+        var atPixels = template == 0 ? 4 : 1;
+        if (position + atPixels * 2 > data.Length)
+            throw new InvalidDataException("JBIG2: truncated generic region AT pixel list.");
+
+        for (var i = 0; i < atPixels; i++)
         {
-            if (extTemplate)
-                throw new NotSupportedException("JBIG2: EXTTEMPLATE generic regions are not implemented yet.");
-
-            Span<sbyte> at = stackalloc sbyte[8];
-            var atPixels = template == 0 ? 4 : 1;
-            if (position + atPixels * 2 > data.Length)
-                throw new InvalidDataException("JBIG2: truncated generic region AT pixel list.");
-
-            for (var i = 0; i < atPixels; i++)
-            {
-                at[i * 2] = (sbyte)data[position++];
-                at[i * 2 + 1] = (sbyte)data[position++];
-            }
-
-            var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
-            var mq = new MqDecoder(data[position..]);
-            bitmap = GenericRegionDecoder.Decode(
-                ref mq, contexts, region.Width, region.Height, template, typicalPrediction, at, budget);
+            at[i * 2] = (sbyte)data[position++];
+            at[i * 2 + 1] = (sbyte)data[position++];
         }
 
-        return bitmap;
+        var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
+        var mq = new MqDecoder(data[position..]);
+        GenericRegionDecoder.Decode(
+            ref mq, contexts, region.Width, region.Height, template, typicalPrediction, at, budget, ref sink);
     }
+
+    /// <summary>What precedes a refinement region's coded data, and the bitmap it corrects.</summary>
+    /// <param name="Info">The region information field.</param>
+    /// <param name="Template">GRTEMPLATE.</param>
+    /// <param name="TypicalPrediction">TPGRON.</param>
+    /// <param name="At">The two AT pixels as (x,y) pairs.</param>
+    /// <param name="Reference">The intermediate region the segment names, or a copy of the page under the region.</param>
+    /// <param name="DataStart">Where the MQ-coded data begins.</param>
+    private readonly record struct RefinementRegionHeader(
+        RegionInfo Info, int Template, bool TypicalPrediction, sbyte[] At, Jbig2PackedBitmap Reference, int DataStart);
 
     /// <summary>
     /// Generic refinement region segment (T.88 §7.4.7): region info, flags, AT
@@ -523,7 +565,7 @@ public static class Jbig2Decoder
     /// §7.4.7.2 picks the reference in one of two ways. If the segment refers to
     /// an intermediate region, that region's buffer is the reference; otherwise
     /// it refines <em>the page itself</em>, the rectangle the region info points
-    /// at.
+    /// at, which is copied out first because the output is written over it.
     /// <para>
     /// The result is then composited with the region's own external combination
     /// operator, like any other region — it is <b>not</b> forced to REPLACE. That
@@ -535,8 +577,8 @@ public static class Jbig2Decoder
     /// honoured.
     /// </para>
     /// </remarks>
-    private static Jbig2Bitmap DecodeRefinementRegion(
-        ReadOnlySpan<byte> data, SegmentHeader segment, DecodingState state, out RegionInfo info)
+    private static RefinementRegionHeader ReadRefinementRegionHeader(
+        ReadOnlySpan<byte> data, SegmentHeader segment, DecodingState state)
     {
         var position = 0;
         var region = Jbig2Segment.ReadRegionInfo(data, ref position);
@@ -548,8 +590,7 @@ public static class Jbig2Decoder
         var template = flags & 0x01;
         var typicalPrediction = (flags & 0x02) != 0;
 
-        Span<sbyte> at = stackalloc sbyte[4];
-        RefinementRegionDecoder.NominalAt.CopyTo(at);
+        sbyte[] at = [.. RefinementRegionDecoder.NominalAt];
         if (template == 0)
         {
             if (position + 4 > data.Length)
@@ -558,30 +599,32 @@ public static class Jbig2Decoder
             for (var i = 0; i < 4; i++) at[i] = (sbyte)data[position++];
         }
 
-        // Lifting the page rectangle out is not just convenience: the decoder
-        // reads the reference while writing its output, so they cannot be the
-        // same storage.
         var reference = state.FindIntermediateRegion(segment)
             ?? state.Page.Crop(region.X, region.Y, region.Width, region.Height);
 
-        info = region;
+        return new RefinementRegionHeader(region, template, typicalPrediction, at, reference, position);
+    }
 
-        var contexts = new byte[1 << RefinementRegionDecoder.ContextBits(template)];
-        var mq = new MqDecoder(data[position..]);
+    private static void DecodeRefinementRegion<TSink>(
+        ReadOnlySpan<byte> data, RefinementRegionHeader header, Jbig2PixelBudget budget, ref TSink sink)
+        where TSink : struct, IJbig2RowSink
+    {
+        var contexts = new byte[1 << RefinementRegionDecoder.ContextBits(header.Template)];
+        var mq = new MqDecoder(data[header.DataStart..]);
 
         // §7.4.7.2: a region segment always refines the co-located reference, so
         // the offsets are zero here. They are only non-zero inside a symbol
         // dictionary or text region, which position each refinement themselves.
-        return RefinementRegionDecoder.Decode(
-            ref mq, contexts, region.Width, region.Height, template,
-            reference, dx: 0, dy: 0, typicalPrediction, at, state.Budget);
+        RefinementRegionDecoder.Decode(
+            ref mq, contexts, header.Info.Width, header.Info.Height, header.Template,
+            header.Reference, dx: 0, dy: 0, header.TypicalPrediction, header.At, budget, ref sink);
     }
 
     /// <summary>
     /// Symbol dictionary segment (T.88 §7.4.3): flags, AT pixels, the two symbol
     /// counts, then arithmetically-coded symbol bitmaps.
     /// </summary>
-    private static Jbig2Bitmap[] DecodeSymbolDictionary(
+    private static Jbig2PackedBitmap[] DecodeSymbolDictionary(
         ReadOnlySpan<byte> data, SegmentHeader segment, DecodingState state)
     {
         if (data.Length < 2)
@@ -657,7 +700,7 @@ public static class Jbig2Decoder
     /// Text region segment (T.88 §7.4.4): region info, flags, then the coded
     /// layout that stamps dictionary symbols onto a fresh region.
     /// </summary>
-    private static Jbig2Bitmap DecodeTextRegion(
+    private static Jbig2PackedBitmap DecodeTextRegion(
         ReadOnlySpan<byte> data, SegmentHeader segment, DecodingState state, out RegionInfo info)
     {
         var position = 0;
@@ -732,7 +775,7 @@ public static class Jbig2Decoder
     /// Pattern dictionary segment (T.88 §7.4.4): flags, the pattern size, the
     /// highest grey level, then one wide collective bitmap holding every pattern.
     /// </summary>
-    private static Jbig2Bitmap[] DecodePatternDictionary(ReadOnlySpan<byte> data, Jbig2PixelBudget budget)
+    private static Jbig2PackedBitmap[] DecodePatternDictionary(ReadOnlySpan<byte> data, Jbig2PixelBudget budget)
     {
         if (data.Length < 7)
             throw new InvalidDataException("JBIG2: truncated pattern dictionary segment.");
@@ -764,7 +807,7 @@ public static class Jbig2Decoder
     /// Halftone region segment (T.88 §7.4.5): region info, flags, the grid
     /// geometry, then the grey-code bitplanes.
     /// </summary>
-    private static Jbig2Bitmap DecodeHalftoneRegion(
+    private static Jbig2PackedBitmap DecodeHalftoneRegion(
         ReadOnlySpan<byte> data, SegmentHeader segment, DecodingState state, out RegionInfo info)
     {
         var position = 0;

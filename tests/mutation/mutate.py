@@ -50,9 +50,11 @@ def workdir(kind):
 def kill_tree(p):
     """Kills a command and every process it started (the test host, MSBuild's workers)."""
     if os.name == 'nt':
+        # evidence: p is the dotnet this script started with Popen below, so /T reaches only its own children
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
     else:
         try:
+            # evidence: p leads the session made for it (NEW_GROUP), so the group holds only what it started
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
@@ -187,6 +189,7 @@ def main():
         if crlf:
             mutated = mutated.replace('\n', '\r\n')
         try:
+            # evidence: a tracked source file, whose bytes are held in `raw` and written back in the finally below
             open(path, 'wb').write((b'\xef\xbb\xbf' if bom else b'') + mutated.encode('utf-8'))
             verdict, detail = 'MISSED', ''
             for kind in (('codecs', 'fonts') if tests == 'both' else (tests,)):
@@ -199,6 +202,7 @@ def main():
                         verdict += ' (%s)' % kind
                     break
         finally:
+            # evidence: writes back the bytes read from this same file before the bug was applied
             open(path, 'wb').write(raw)
         results.append((name, verdict, detail))
         print(results[-1], flush=True)

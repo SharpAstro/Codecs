@@ -46,22 +46,31 @@ internal static class HalftoneDecoder
     /// <param name="maxIndex">GRAYMAX — the dictionary holds one more pattern than this.</param>
     /// <param name="template">HDTEMPLATE.</param>
     /// <param name="budget">The decode's remaining pixel allowance.</param>
-    public static Jbig2Bitmap[] DecodePatternDictionary(
+    public static Jbig2PackedBitmap[] DecodePatternDictionary(
         ref MqDecoder mq, int patternWidth, int patternHeight, int maxIndex, int template,
         Jbig2PixelBudget budget)
     {
         var count = maxIndex + 1;
         var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
 
-        var collective = GenericRegionDecoder.Decode(
+        // Each row of the collective bitmap is cut into the patterns' rows as it is decoded; a halftone region stamps
+        // each pattern many times.
+        var patterns = new Jbig2PackedBitmap[count];
+        var sink = new CollectiveSink(patterns, patternWidth, patternHeight);
+        GenericRegionDecoder.Decode(
             ref mq, contexts, count * patternWidth, patternHeight, template,
-            typicalPrediction: false, CollectiveAt(patternWidth), budget);
-
-        var patterns = new Jbig2Bitmap[count];
-        for (var i = 0; i < count; i++)
-            patterns[i] = collective.Crop(i * patternWidth, 0, patternWidth, patternHeight);
+            typicalPrediction: false, CollectiveAt(patternWidth), budget, ref sink);
 
         return patterns;
+    }
+
+    private readonly struct CollectiveSink(Jbig2PackedBitmap[] patterns, int width, int height) : IJbig2RowSink
+    {
+        public void Row(int y, ReadOnlySpan<byte> pixels, bool repeated)
+        {
+            for (var i = 0; i < patterns.Length; i++)
+                (patterns[i] ??= new Jbig2PackedBitmap(width, height)).PackRow(y, pixels.Slice(i * width, width));
+        }
     }
 
     /// <summary>Everything §6.6 needs beyond the coded data and the pattern dictionary.</summary>
@@ -94,14 +103,15 @@ internal static class HalftoneDecoder
     /// <param name="p">The region parameters, read from the segment header.</param>
     /// <param name="patterns">The dither patterns from the pattern dictionary this region names.</param>
     /// <param name="budget">The decode's remaining pixel allowance.</param>
-    public static Jbig2Bitmap DecodeHalftoneRegion(
-        ref MqDecoder mq, HalftoneParameters p, Jbig2Bitmap[] patterns, Jbig2PixelBudget budget)
+    public static Jbig2PackedBitmap DecodeHalftoneRegion(
+        ref MqDecoder mq, HalftoneParameters p, Jbig2PackedBitmap[] patterns, Jbig2PixelBudget budget)
     {
         if (patterns.Length == 0)
             throw new InvalidDataException("JBIG2: halftone region refers to an empty pattern dictionary.");
 
         budget.Charge(p.Width, p.Height);
-        var region = new Jbig2Bitmap(p.Width, p.Height, p.DefaultPixel);
+        var region = new Jbig2PackedBitmap(p.Width, p.Height);
+        if (p.DefaultPixel != 0) region.Fill(black: true);
         var grey = DecodeGrayscale(ref mq, p.GridWidth, p.GridHeight, patterns.Length, p.Template, budget);
 
         for (var m = 0; m < p.GridHeight; m++)
@@ -132,7 +142,8 @@ internal static class HalftoneDecoder
     /// region per bitplane, most significant first, each XOR-ed with the plane
     /// above it to undo the Gray coding.
     /// </summary>
-    private static int[] DecodeGrayscale(
+    /// <returns>One byte a cell: GRAYMAX is at most 255, so there are at most eight planes.</returns>
+    private static byte[] DecodeGrayscale(
         ref MqDecoder mq, int width, int height, int levels, int template, Jbig2PixelBudget budget)
     {
         var planes = 0;
@@ -141,29 +152,37 @@ internal static class HalftoneDecoder
 
         var contexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
         var at = GrayscaleAt(template);
+        var ringRows = GenericRegionDecoder.RingRows(height, template, at);
 
         // The caller has already bounded the grid by Jbig2Limits.MaxHalftoneGridCells,
-        // which is what keeps this product inside int and these two arrays (five
-        // bytes per cell between them) proportionate.
-        var values = new int[checked(width * height)];
-        var previous = new byte[width * height];
+        // which is what keeps this product inside int and the array (one byte a cell)
+        // proportionate. The planes share one ring of rows.
+        var values = new byte[checked(width * height)];
+        var ring = new byte[checked(width * ringRows)];
 
         for (var bit = planes - 1; bit >= 0; bit--)
         {
-            var plane = GenericRegionDecoder.Decode(
-                ref mq, contexts, width, height, template, typicalPrediction: false, at, budget);
-
-            // C.5: every plane but the first is coded relative to the one above,
-            // so the running XOR is what turns Gray code back into binary.
-            if (bit < planes - 1)
-                for (var i = 0; i < plane.Data.Length; i++)
-                    plane.Data[i] ^= previous[i];
-
-            for (var i = 0; i < values.Length; i++) values[i] |= plane.Data[i] << bit;
-
-            previous = plane.Data;
+            budget.Charge(width, height);
+            var sink = new GrayPlaneSink(values, width, bit);
+            GenericRegionDecoder.DecodeRows(
+                ref mq, contexts, width, height, template, typicalPrediction: false, at, ring, ringRows, ref sink);
         }
 
         return values;
+    }
+
+    /// <summary>
+    /// Adds one plane's row to the cells. C.5: every plane but the first is coded relative to the one above, and that
+    /// one's decoded bit is the bit of the cell above this plane's (zero for the first plane), so the XOR with it is what
+    /// turns Gray code back into binary.
+    /// </summary>
+    private struct GrayPlaneSink(byte[] values, int width, int bit) : IJbig2RowSink
+    {
+        public readonly void Row(int y, ReadOnlySpan<byte> pixels, bool repeated)
+        {
+            var cells = values.AsSpan(y * width, width);
+            for (var i = 0; i < cells.Length; i++)
+                cells[i] |= (byte)((pixels[i] ^ ((cells[i] >> (bit + 1)) & 1)) << bit);
+        }
     }
 }

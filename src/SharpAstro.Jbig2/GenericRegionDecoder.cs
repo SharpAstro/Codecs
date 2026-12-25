@@ -45,6 +45,11 @@ namespace SharpAstro.Jbig2;
 /// (<c>Jbig2GenericRegionTests</c> holds the sliding context against
 /// <see cref="Context"/> for every template, nominal and moved AT pixels).
 /// </para>
+/// <para>
+/// The decode keeps only the rows it can still read, in a ring of byte rows, and hands each finished row to an
+/// <see cref="IJbig2RowSink"/>: the row itself and as many above as the template and the AT pixels reach, never more
+/// than the region has.
+/// </para>
 /// </summary>
 internal static class GenericRegionDecoder
 {
@@ -104,7 +109,7 @@ internal static class GenericRegionDecoder
     /// <param name="budget">
     /// The decode's remaining pixel allowance, charged before anything is allocated.
     /// </param>
-    public static Jbig2Bitmap Decode(
+    public static Jbig2PackedBitmap Decode(
         ref MqDecoder mq,
         scoped Span<byte> contexts,
         int width,
@@ -112,23 +117,94 @@ internal static class GenericRegionDecoder
         int template,
         bool typicalPrediction,
         scoped ReadOnlySpan<sbyte> at,
-        Jbig2PixelBudget budget)
+        Jbig2PixelBudget budget,
+        Jbig2RowScratch? scratch = null)
+    {
+        var sink = new Jbig2PackedSink(width, height);
+        Decode(ref mq, contexts, width, height, template, typicalPrediction, at, budget, ref sink, scratch);
+        return sink.Bitmap;
+    }
+
+    /// <summary>
+    /// As <see cref="Decode(ref MqDecoder, Span{byte}, int, int, int, bool, ReadOnlySpan{sbyte}, Jbig2PixelBudget, Jbig2RowScratch?)"/>,
+    /// but the rows go to <paramref name="sink"/> from a small ring of byte rows.
+    /// </summary>
+    public static void Decode<TSink>(
+        ref MqDecoder mq,
+        scoped Span<byte> contexts,
+        int width,
+        int height,
+        int template,
+        bool typicalPrediction,
+        scoped ReadOnlySpan<sbyte> at,
+        Jbig2PixelBudget budget,
+        ref TSink sink,
+        Jbig2RowScratch? scratch = null)
+        where TSink : struct, IJbig2RowSink
+    {
+        CheckArguments(contexts, template, at);
+        budget.Charge(width, height);
+        Jbig2Limits.CheckBitmap(width, height);
+
+        var ringRows = RingRows(height, template, at);
+        var length = checked(width * ringRows);
+        DecodeRows(
+            ref mq, contexts, width, height, template, typicalPrediction, at,
+            scratch is null ? new byte[length] : scratch.Rows(length), ringRows, ref sink);
+    }
+
+    /// <summary>
+    /// The rows a decode has to keep: the current one and as many above it as the template's cells and its AT pixels
+    /// reach, never more than the region has.
+    /// </summary>
+    internal static int RingRows(int height, int template, scoped ReadOnlySpan<sbyte> at)
+    {
+        var reach = template == 3 ? 1 : 2;
+        for (var i = 0; i < (template == 0 ? 4 : 1); i++) reach = Math.Max(reach, -at[2 * i + 1]);
+        return Math.Min(height, reach + 1);
+    }
+
+    private static void CheckArguments(scoped Span<byte> contexts, int template, scoped ReadOnlySpan<sbyte> at)
     {
         var expectedAt = template == 0 ? 8 : 2;
         if (at.Length < expectedAt)
             throw new ArgumentException($"GBTEMPLATE {template} needs {expectedAt / 2} AT pixel(s).", nameof(at));
         if (contexts.Length < 1 << ContextBits(template))
             throw new ArgumentException("Context array too small for this GBTEMPLATE.", nameof(contexts));
+    }
 
-        budget.Charge(width, height);
-        var bitmap = new Jbig2Bitmap(width, height);
+    /// <summary>
+    /// The one decode loop. Row <c>y</c> lives in slot <c>y % ringRows</c> of <paramref name="ring"/>, so
+    /// <paramref name="ringRows"/> must be at least <see cref="RingRows"/> (or the height). Arguments are checked and the
+    /// budget is charged by the caller.
+    /// </summary>
+    internal static void DecodeRows<TSink>(
+        ref MqDecoder mq,
+        scoped Span<byte> contexts,
+        int width,
+        int height,
+        int template,
+        bool typicalPrediction,
+        scoped ReadOnlySpan<sbyte> at,
+        Span<byte> ring,
+        int ringRows,
+        ref TSink sink)
+        where TSink : struct, IJbig2RowSink
+    {
+        var expectedAt = template == 0 ? 8 : 2;
         var sltpContext = TypicalPredictionContexts[template];
         var ltp = 0;
         var window = Window.Of(template);
         var nominal = at[..expectedAt].SequenceEqual(NominalAt(template));
 
+        // Scratch for a moved AT pixel's row offsets. Allocated here rather than stackalloc'd in DecodeRow: a method with a
+        // localloc is not eligible for on-stack replacement, so the JIT compiles the hot loop without profile data.
+        var atRows = nominal ? null : new int[4];
+
         for (var y = 0; y < height; y++)
         {
+            var row = ring.Slice(y % ringRows * width, width);
+
             if (typicalPrediction)
             {
                 // SLTP toggles LTP rather than setting it, so a run of identical
@@ -140,16 +216,19 @@ internal static class GenericRegionDecoder
                     // "Typical" row: an exact copy of the one above, with no
                     // pixel decisions coded at all. Row 0 has nothing above it,
                     // so it stays white.
-                    if (y > 0)
-                        Array.Copy(bitmap.Data, (y - 1) * width, bitmap.Data, y * width, width);
+                    if (y > 0) ring.Slice((y - 1) % ringRows * width, width).CopyTo(row);
+                    else row.Clear();
+
+                    sink.Row(y, row, repeated: y > 0);
                     continue;
                 }
             }
 
-            DecodeRow(ref mq, contexts, bitmap, y, window, nominal ? default : at[..expectedAt], template);
+            // A reused slot holds an earlier row, and an AT pixel at or right of the current one must read white.
+            row.Clear();
+            DecodeRow(ref mq, contexts, ring, ringRows, width, y, window, nominal ? default : at[..expectedAt], atRows);
+            sink.Row(y, row, repeated: false);
         }
-
-        return bitmap;
     }
 
     /// <summary>
@@ -179,7 +258,7 @@ internal static class GenericRegionDecoder
     }
 
     /// <summary>
-    /// Decodes row <paramref name="y"/> of <paramref name="bitmap"/>, sliding the
+    /// Decodes row <paramref name="y"/> into its slot of <paramref name="ring"/>, sliding the
     /// template's context along it. With <paramref name="movedAt"/> empty the AT
     /// pixels are nominal and sit inside the windows; otherwise each is read at its
     /// own offset and replaces its nominal cell's bit, as <see cref="Context"/> does.
@@ -187,18 +266,18 @@ internal static class GenericRegionDecoder
     private static void DecodeRow(
         ref MqDecoder mq,
         scoped Span<byte> contexts,
-        Jbig2Bitmap bitmap,
+        Span<byte> ring,
+        int ringRows,
+        int width,
         int y,
         Window window,
         scoped ReadOnlySpan<sbyte> movedAt,
-        int template)
+        int[]? atRows)
     {
-        var width = bitmap.Width;
-        var data = bitmap.Data;
-        var row = data.AsSpan(y * width, width);
+        var row = ring.Slice(y % ringRows * width, width);
         // A row above the top, or a template that reads no row two above, reads as white.
-        ReadOnlySpan<byte> up1 = y >= 1 ? data.AsSpan((y - 1) * width, width) : default;
-        ReadOnlySpan<byte> up2 = y >= 2 && window.Right2 >= 0 ? data.AsSpan((y - 2) * width, width) : default;
+        ReadOnlySpan<byte> up1 = y >= 1 ? ring.Slice((y - 1) % ringRows * width, width) : default;
+        ReadOnlySpan<byte> up2 = y >= 2 && window.Right2 >= 0 ? ring.Slice((y - 2) % ringRows * width, width) : default;
 
         var mask2 = (1 << (window.Left2 + window.Right2 + 1)) - 1;
         var mask1 = (1 << (window.Left1 + window.Right1 + 1)) - 1;
@@ -227,16 +306,29 @@ internal static class GenericRegionDecoder
             return;
         }
 
+        // Where each AT pixel's row starts in the ring, or -1 when it reads white: above the top, or below the current
+        // row (not decoded yet; only an invalid stream points there). On the current row the pixels from x on are still
+        // the cleared slot's zeros.
         var atBits = window.AtBits;
         var keep = -1;
-        foreach (var b in atBits) keep &= ~(1 << b);
+        for (var i = 0; i < atBits.Length; i++)
+        {
+            keep &= ~(1 << atBits[i]);
+            var sourceY = y + movedAt[2 * i + 1];
+            atRows![i] = movedAt[2 * i + 1] <= 0 && sourceY >= 0 ? sourceY % ringRows * width : -1;
+        }
+
         for (var x = 0; x < row.Length; x++)
         {
             w2 = ((w2 << 1) | Pixel(up2, x + right2)) & mask2;
             w1 = ((w1 << 1) | Pixel(up1, x + right1)) & mask1;
             var context = ((w2 << shift2) | (w1 << shift1) | w0) & keep;
             for (var i = 0; i < atBits.Length; i++)
-                context |= bitmap.Get(x + movedAt[2 * i], y + movedAt[2 * i + 1]) << atBits[i];
+            {
+                var atX = x + movedAt[2 * i];
+                if (atRows![i] >= 0 && (uint)atX < (uint)width) context |= ring[atRows[i] + atX] << atBits[i];
+            }
+
             var bit = mq.Decode(contexts, context);
             row[x] = (byte)bit;
             w0 = ((w0 << 1) | bit) & mask0;
@@ -260,7 +352,8 @@ internal static class GenericRegionDecoder
     /// catches a wrong pixel <em>set</em>; the one-hot tests are what pin the
     /// literal spec numbering that TPGDON's hard-coded SLTP contexts depend on.
     /// </remarks>
-    internal static int Context(Jbig2Bitmap b, int x, int y, int template, ReadOnlySpan<sbyte> at) => template switch
+    internal static int Context<TPixels>(TPixels b, int x, int y, int template, ReadOnlySpan<sbyte> at)
+        where TPixels : IJbig2Pixels => template switch
     {
         // Figure 4. Row -2: A4, (-1,0,+1), A3.  Row -1: A2, (-2..+2), A1.  Row 0: (-4..-1).
         0 => (b.Get(x + at[6], y + at[7]) << 15)

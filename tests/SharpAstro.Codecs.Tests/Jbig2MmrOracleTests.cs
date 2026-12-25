@@ -65,7 +65,7 @@ public sealed class Jbig2MmrOracleTests(ITestOutputHelper output)
                        $"photometric {(encoded.MinIsWhite ? "MinIsWhite" : "MinIsBlack")}");
 
         var bitmap = MmrDecoder.Decode(encoded.Coded, width, height, Jbig2PixelBudget.Unmetered());
-        ShouldMatch(bitmap.Data, expected, width, height);
+        ShouldMatch(bitmap.ToBytes(), expected, width, height);
     }
 
     /// <summary>
@@ -174,7 +174,7 @@ public sealed class Jbig2MmrOracleTests(ITestOutputHelper output)
         _out.WriteLine($"{(colour == 0 ? "white" : "black")} runs 0-{runs.Max()}: " +
                        $"{runs.Count} lengths, {width}x{height}, {encoded.Coded.Length} coded bytes");
 
-        var actual = MmrDecoder.Decode(encoded.Coded, width, height, Jbig2PixelBudget.Unmetered()).Data;
+        var actual = MmrDecoder.Decode(encoded.Coded, width, height, Jbig2PixelBudget.Unmetered()).ToBytes();
 
         for (var i = 0; i < runs.Count; i++)
         {

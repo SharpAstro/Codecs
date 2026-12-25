@@ -86,6 +86,9 @@ Two consequences worth fixing in the design rather than discovering later:
 - **Bilevel has no `SampleFormat`.** There is no 1-bit member, and adding one would
   ripple through every codec's `Pixels` stride contract. Expand to `UInt8` gray
   (0 / 255) on output — what pdf.js does, and what every consumer wants anyway.
+  Inside, the decoded page is held at one bit a pixel (4.13): `Jbig2Image.CopyRows` /
+  `CopyRowsToGray8` hand out a band of rows, and only `Bits` / `ToGray8` make a whole
+  byte-a-pixel page.
 - **Polarity must be documented and fixed.** JBIG2's convention is **1 = black**.
   PDF's `/Decode [1 0]` and `ImageMask` semantics invert that conditionally — but
   that is *PDF-layer* policy, not codec policy. The codec emits one documented

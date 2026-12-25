@@ -340,7 +340,10 @@ public sealed class Jbig2GenericRegionTests
     /// reaches every context) it must decode exactly what the per-pixel
     /// <see cref="GenericRegionDecoder.Context"/> decodes, for every template, with the AT
     /// pixels nominal and moved (to cells on the current row, the rows above and off the
-    /// nominal windows), with and without TPGDON, and at widths narrower than a window.
+    /// nominal windows, at and after the pixel being decoded, below it, and up to 128 rows
+    /// up), with and without TPGDON, at widths narrower than a window and in regions shorter
+    /// than the AT pixels reach. Both storages are held to it: the bitmap, and the small ring
+    /// of rows that hands rows to a sink.
     /// </summary>
     [Theory]
     [InlineData(0)]
@@ -355,6 +358,9 @@ public sealed class Jbig2GenericRegionTests
                 GenericRegionDecoder.NominalAt(0).ToArray(),
                 [-1, 0, -4, -1, 5, -2, -7, -3],
                 [4, -1, -2, 0, 0, -1, 1, -2],
+                [0, -1, -2, -2, 1, -3, -1, -3],
+                [5, -128, -3, -1, 2, -2, -2, -2],
+                [0, 0, 4, 0, 127, -128, 0, 1],
             ]
             :
             [
@@ -362,8 +368,16 @@ public sealed class Jbig2GenericRegionTests
                 [-1, 0],
                 [-5, -3],
                 [4, -2],
+                [1, -1],
+                [0, -2],
+                [0, -3],
+                [3, -128],
+                [0, 0],
+                [4, 0],
+                [0, 1],
             ];
-        (int Width, int Height)[] sizes = [(1, 1), (2, 5), (3, 3), (5, 4), (8, 8), (37, 23), (130, 17)];
+        (int Width, int Height)[] sizes =
+            [(1, 1), (2, 5), (3, 3), (5, 4), (8, 8), (37, 23), (130, 17), (9, 200), (3, 130), (40, 1), (7, 2)];
         var random = new Random(1234 + template);
 
         foreach (var at in atSets)
@@ -379,11 +393,89 @@ public sealed class Jbig2GenericRegionTests
                         ref mq, contexts, width, height, template, typicalPrediction, at,
                         Jbig2PixelBudget.Unmetered());
 
+                    var ringContexts = new byte[1 << GenericRegionDecoder.ContextBits(template)];
+                    var ringMq = new MqDecoder(coded);
+                    var sink = new CollectingSink(width, height);
+                    GenericRegionDecoder.Decode(
+                        ref ringMq, ringContexts, width, height, template, typicalPrediction, at,
+                        Jbig2PixelBudget.Unmetered(), ref sink);
+
                     var expected = DecodePerPixel(coded, width, height, template, typicalPrediction, at);
-                    decoded.Data.ShouldBe(
-                        expected.Data,
-                        $"template {template}, AT [{string.Join(",", at)}], {width}x{height}, TPGDON {typicalPrediction}");
+                    var what = $"template {template}, AT [{string.Join(",", at)}], {width}x{height}, TPGDON {typicalPrediction}";
+                    decoded.ToBytes().AsSpan().SequenceEqual(expected.Data).ShouldBeTrue(what);
+                    sink.Rows.ShouldBe(height, what);
+                    sink.Data.AsSpan().SequenceEqual(expected.Data).ShouldBeTrue("ring: " + what);
                 }
+    }
+
+    /// <summary>Keeps every row a decoder hands over, and checks they come in order and that a repeated row is one.</summary>
+    private struct CollectingSink(int width, int height) : IJbig2RowSink
+    {
+        public readonly byte[] Data = new byte[width * height];
+        public int Rows { get; private set; }
+
+        public void Row(int y, ReadOnlySpan<byte> pixels, bool repeated)
+        {
+            y.ShouldBe(Rows++);
+            if (repeated) pixels.SequenceEqual(Data.AsSpan((y - 1) * width, width)).ShouldBeTrue($"row {y} is not a repeat");
+            pixels.CopyTo(Data.AsSpan(y * width, width));
+        }
+    }
+
+    /// <summary>
+    /// An immediate generic region goes to the page row by row, with its operator, clipped on any side; the rows off the
+    /// page are still decoded, so the rows after them are right. The expected page is the same operator applied pixel by
+    /// pixel to byte bitmaps. TPGDON rows repeat, the first ones of them off the top at the negative placements.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void RegionOntoThePage_MatchesTheOperatorPixelByPixel(int operatorCode)
+    {
+        const int pageWidth = 41, pageHeight = 27;
+        var op = (CombinationOperator)operatorCode;
+        var background = Noise(pageWidth, pageHeight, 1);
+        var region = Noise(19, 14, 2);
+        foreach (var (from, to) in new[] { (0, 1), (0, 2), (0, 3), (5, 6), (10, 11), (10, 12) })
+            region.Data.AsSpan(from * region.Width, region.Width).CopyTo(region.Data.AsSpan(to * region.Width));
+        var coded = Group4Tiff.Encode(region.Data, region.Width, region.Height).Coded;
+        (int X, int Y)[] placements = [(0, 0), (3, 2), (8, 0), (-5, -3), (33, 21), (-18, -13), (40, 26), (-19, 0), (100, 100), (-100, int.MaxValue - 4), (int.MinValue, 0)];
+        sbyte[] movedAt = [-4, -1, 2, -3, -2, -3, 1, -3];
+
+        foreach (var (x, y) in placements)
+        {
+            var expected = new Jbig2Bitmap(pageWidth, pageHeight);
+            background.Data.CopyTo(expected.Data, 0);
+            expected.Combine(region, x, y, op);
+
+            byte[][] segments =
+            [
+                Jbig2StreamBuilder.GenericRegionSegment(region, x, y, op, typicalPrediction: true),
+                Jbig2StreamBuilder.GenericRegionSegment(region, x, y, op, typicalPrediction: true, at: movedAt),
+                Jbig2StreamBuilder.MmrGenericRegionSegment(region.Width, region.Height, coded, x, y, op),
+            ];
+            for (var i = 0; i < segments.Length; i++)
+            {
+                var stream = Jbig2StreamBuilder.Stream(
+                    Jbig2StreamBuilder.Segment(0, SegmentType.ImmediateGenericRegion, 1,
+                        Jbig2StreamBuilder.GenericRegionSegment(background, op: CombinationOperator.Replace)),
+                    Jbig2StreamBuilder.Segment(1, SegmentType.ImmediateGenericRegion, 1, segments[i]));
+
+                var page = Jbig2Decoder.Decode(stream, pageWidth, pageHeight);
+                page.Bits.SequenceEqual(expected.Data).ShouldBeTrue($"{op} at ({x},{y}), coding {i}");
+            }
+        }
+    }
+
+    private static Jbig2Bitmap Noise(int width, int height, int seed)
+    {
+        var bitmap = new Jbig2Bitmap(width, height);
+        var random = new Random(seed);
+        for (var i = 0; i < bitmap.Data.Length; i++) bitmap.Data[i] = (byte)random.Next(2);
+        return bitmap;
     }
 
     /// <summary>
@@ -426,7 +518,7 @@ public sealed class Jbig2GenericRegionTests
             ref mq, contexts, source.Width, source.Height, template, typicalPrediction, at,
             Jbig2PixelBudget.Unmetered());
 
-        Jbig2StreamBuilder.ToRows(decoded.Width, decoded.Height, decoded.Data)
+        Jbig2StreamBuilder.ToRows(decoded.Width, decoded.Height, decoded.ToBytes())
             .ShouldBe(Jbig2StreamBuilder.ToRows(source.Width, source.Height, source.Data));
     }
 }

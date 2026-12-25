@@ -216,6 +216,120 @@ internal static class Jbig2SymbolBuilder
         return [.. body];
     }
 
+    /// <summary>One new symbol of an aggregating dictionary: its size and the instances it is composed from.</summary>
+    internal readonly record struct Aggregate(int Width, int Height, Placement[] Parts);
+
+    /// <summary>
+    /// A symbol dictionary whose new symbols are each a small text region over the imports and the new symbols before it
+    /// (T.88 §6.5.8.2, SDREFAGG with more than one instance): one strip, top-left corner, OR, every instance saying
+    /// whether it is refined. The integer coders and the refinement contexts carry from one symbol to the next, as the
+    /// decoder's do. Symbols must be given by non-decreasing height.
+    /// </summary>
+    public static byte[] AggregateSymbolDictionarySegment(Jbig2Bitmap[] imported, Aggregate[] aggregates)
+    {
+        var mq = new Jbig2MqEncoder();
+        var dh = new IntEncoder();
+        var dw = new IntEncoder();
+        var ex = new IntEncoder();
+        var ai = new IntEncoder();
+        var dt = new IntEncoder();
+        var fs = new IntEncoder();
+        var ds = new IntEncoder();
+        var ri = new IntEncoder();
+        var rdw = new IntEncoder();
+        var rdh = new IntEncoder();
+        var rdx = new IntEncoder();
+        var rdy = new IntEncoder();
+
+        var total = imported.Length + aggregates.Length;
+        var codeLength = TextRegionDecoder.SymbolCodeLength(total);
+        var idContexts = new byte[ArithIntDecoder.IdContextSize(codeLength)];
+        var refinementContexts = new byte[1 << RefinementRegionDecoder.ContextBits(0)];
+        var at = (sbyte[])[.. RefinementRegionDecoder.NominalAt];
+
+        // The alphabet grows by each new symbol, which is what the instances refine.
+        var alphabet = new List<Jbig2Bitmap>(imported);
+        var height = 0;
+        var index = 0;
+        while (index < aggregates.Length)
+        {
+            var classHeight = aggregates[index].Height;
+            dh.Encode(mq, classHeight - height);
+            height = classHeight;
+
+            var width = 0;
+            while (index < aggregates.Length && aggregates[index].Height == classHeight)
+            {
+                var (symbolWidth, symbolHeight, parts) = aggregates[index++];
+                dw.Encode(mq, symbolWidth - width);
+                width = symbolWidth;
+                ai.Encode(mq, parts.Length);
+
+                dt.Encode(mq, 0);
+                var stript = 0;
+                var firsts = 0;
+                var left = parts.Length;
+                foreach (var group in parts.GroupBy(p => p.T).OrderBy(g => g.Key))
+                {
+                    dt.Encode(mq, group.Key - stript);
+                    stript = group.Key;
+
+                    var first = true;
+                    var curs = 0;
+                    foreach (var part in group)
+                    {
+                        if (first)
+                        {
+                            fs.Encode(mq, part.S - firsts);
+                            firsts = part.S;
+                            first = false;
+                        }
+                        else
+                        {
+                            ds.Encode(mq, part.S - curs);
+                        }
+
+                        EncodeId(mq, idContexts, codeLength, part.Id);
+                        ri.Encode(mq, part.Refined is null ? 0 : 1);
+                        if (part.Refined is { } corrected)
+                        {
+                            rdw.Encode(mq, 0);
+                            rdh.Encode(mq, 0);
+                            rdx.Encode(mq, 0);
+                            rdy.Encode(mq, 0);
+                            EncodeRefinement(mq, refinementContexts, corrected, alphabet[part.Id], at);
+                        }
+
+                        curs = part.S + alphabet[part.Id].Width - 1;
+                        left--;
+                    }
+
+                    // The decoder returns at the declared count, before it would read the strip's end.
+                    if (left > 0) ds.EncodeOob(mq);
+                }
+
+                var composed = new Jbig2Bitmap(symbolWidth, symbolHeight);
+                foreach (var part in parts)
+                    composed.Combine(part.Refined ?? alphabet[part.Id], part.S, part.T, CombinationOperator.Or);
+                alphabet.Add(composed);
+            }
+
+            dw.EncodeOob(mq);
+        }
+
+        ex.Encode(mq, imported.Length);
+        ex.Encode(mq, aggregates.Length);
+
+        var body = new List<byte>();
+        WriteUInt16(body, 0x0002);                       // SDHUFF=0, SDREFAGG=1, SDRTEMPLATE=0
+        for (var i = 0; i < 8; i++) body.Add((byte)GenericRegionDecoder.NominalAt(0)[i]);
+        for (var i = 0; i < 4; i++) body.Add((byte)at[i]);
+        WriteUInt32(body, (uint)aggregates.Length);
+        WriteUInt32(body, (uint)aggregates.Length);
+        body.AddRange(mq.Flush());
+        return [.. body];
+    }
+
     /// <summary>One placement in a text region: which symbol, and where.</summary>
     /// <param name="Id">Index into the dictionary.</param>
     /// <param name="S">Coordinate along the strip.</param>

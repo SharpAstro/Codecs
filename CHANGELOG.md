@@ -14,6 +14,77 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.13
+
+**JBIG2: the decoded page is held at one bit a pixel, and a caller can copy it out a band of rows at a time (Codecs #143).** `Jbig2Image` has two new methods, `CopyRows(firstRow, rowCount, destination)` (one byte a pixel, 0 or 1) and `CopyRowsToGray8` (black 0, white 255), rows tightly packed at `Width` bytes, zero rows allowed. `Bits` is unchanged to a caller, but it now unpacks the whole page on its first call and keeps the array; `ToGray8`, `ExpandToGray8`, `ToRaster` and the facade's decoder read the packed page and do not. An A0 sheet at 400 dpi is a 31 MB page instead of 248 MB. No pixel changes and nothing removed.
+
+**Generic and halftone regions are decoded a row at a time.** A generic region (arithmetic or MMR) keeps only the byte rows it can still read (the current one and as far up as the template and the AT pixels reach, at most 129 and never more than the region has) and combines each finished row straight into the packed page; an intermediate one is stored packed. A halftone region's canvas and patterns are packed, and its grey planes take one byte a cell instead of five. A 13,244 x 18,724 page made of one full-page generic region now allocates about 31 MB, arithmetic or MMR (it was about 496 MB). No pixel changes, and the same streams are refused with the same exceptions.
+
+**Symbols, text regions and refinement regions are packed too.** Symbols, exported and aggregate symbols, text canvases and intermediate regions are held at one bit a pixel. A refinement region reads a packed reference through three unpacked rows (of at most 65,536 columns, so a region millions of pixels wide and a row high does not hold four bytes a pixel) and writes each finished row out, so a page refinement takes a packed copy of the page under it and goes straight back onto the page. A dictionary or text region reuses one set of rows for all its glyphs. On a 13,244 x 18,724 page: through a text region about 62 MB (it was about 496 MB), through a page-sized symbol about 93 MB (744 MB), and a whole-page refinement about 62 MB (992 MB with the generic region before it). Nothing in the package keeps a whole bitmap at a byte a pixel except the array `Bits` makes on request. No pixel changes, and the same streams are refused with the same exceptions; TPGRON in a refinement is still refused.
+
+**Speed, old against new.** Old is the last build that held a byte a pixel (4.8, commit 9b73f26), new is this one, both running `--jbig2-report` in five alternating pairs on one machine: Intel i7-10700, Windows 11 x64, .NET 10.0.16, the job limited to 4 logical processors. **Other work loaded the machine during the sitting** (some runs took two or three times as long as their neighbours, in both builds, and the CPU read 17% at the start and 91 to 100% at the end), so each cell is the fastest of the five runs' medians, old / new. For the large pages the old column agrees closely with the medians of an earlier sitting on a quiet machine.
+
+Large pages (13,244 x 18,724, one region each) and the Internet Archive scan mask (2461 x 4042), in milliseconds:
+
+| input | decode | decode + `Bits` | decode + `ToGray8` |
+|---|---|---|---|
+| ia scan mask | 48.3 / 45.4 | 45.8 / 47.2 | 54.1 / 47.0 |
+| generic, TPGDON | 1132 / 1138 | 1135 / 1227 | 1375 / 1178 |
+| generic | 1217 / 1136 | 1151 / 1199 | 1373 / 1174 |
+| halftone | 438 / 216 | 427 / 236 | 651 / 234 |
+| MMR | 102.9 / 63.6 | 115.9 / 89.9 | 326 / 86.3 |
+| refinement | 5061 / 2352 | 4926 / 2369 | 4979 / 2341 |
+| symbol | 1158 / 1085 | 1160 / 1100 | 1355 / 1098 |
+
+The committed fixtures, in microseconds, with `DOTNET_TieredCompilation=0`: a decode this short is otherwise timed while the JIT is still replacing it, which read `sym_tpgd` as four times slower when it is not.
+
+| fixture | decode | decode + `Bits` | decode + `ToGray8` |
+|---|---|---|---|
+| s (32 x 16) | 13.0 / 13.7 | 13.8 / 14.1 | 14.1 / 14.0 |
+| s_tpgd (32 x 16) | 10.8 / 11.2 | 10.6 / 11.2 | 11.6 / 11.4 |
+| e (32 x 16) | 13.2 / 14.2 | 13.2 / 14.3 | 14.3 / 14.2 |
+| e_tpgd (32 x 16) | 10.3 / 11.3 | 10.3 / 11.2 | 11.1 / 11.5 |
+| sym (64 x 40) | 40.5 / 39.7 | 39.7 / 44.6 | 48.7 / 44.0 |
+| sym_tpgd (64 x 40) | 39.3 / 43.1 | 39.3 / 43.3 | 48.2 / 44.7 |
+
+**The old build's spread**, to read the two tables against: the lowest and highest of its five runs' medians, in the same units.
+
+| large input, old | decode | decode + `Bits` | decode + `ToGray8` |
+|---|---|---|---|
+| ia scan mask | 48 to 196 | 46 to 148 | 54 to 174 |
+| generic, TPGDON | 1132 to 2739 | 1135 to 1429 | 1375 to 2398 |
+| generic | 1217 to 3361 | 1151 to 2812 | 1373 to 3672 |
+| halftone | 438 to 1484 | 427 to 1306 | 651 to 1580 |
+| MMR | 103 to 181 | 116 to 279 | 326 to 714 |
+| refinement | 5061 to 12470 | 4926 to 10270 | 4979 to 12020 |
+| symbol | 1158 to 3214 | 1160 to 2894 | 1355 to 3819 |
+
+| fixture, old | decode | decode + `Bits` | decode + `ToGray8` |
+|---|---|---|---|
+| s | 13.0 to 16.6 | 13.8 to 21.8 | 14.1 to 16.6 |
+| s_tpgd | 10.8 to 13.1 | 10.6 to 13.6 | 11.6 to 17.0 |
+| e | 13.2 to 13.7 | 13.2 to 16.1 | 14.3 to 20.0 |
+| e_tpgd | 10.3 to 14.2 | 10.3 to 16.5 | 11.1 to 11.9 |
+| sym | 40.5 to 63.4 | 39.7 to 52.6 | 48.7 to 83.7 |
+| sym_tpgd | 39.3 to 53.0 | 39.3 to 44.4 | 48.2 to 53.7 |
+
+**What is slower.** No slowdown here stands clear of that spread. On the tiny fixtures the new fastest medians are up to about 1 microsecond above the old ones on the 32 x 16 files, 4 on `sym_tpgd` decode and 5 on `sym` followed by `Bits`; all but `e` decode (14.2 against 13.2 to 13.7) lie inside the old build's own range, and a second set of five alternating pairs did not repeat the `sym` and `sym_tpgd` ones. On the two large generic pages, decoding and then asking for `Bits` read 4 to 8% (50 to 90 ms) slower, also inside the old range. That one has a known cause: the old decoder already held the array `Bits` returns and the new one unpacks it, which is the price of holding the page packed, and `CopyRows` avoids it.
+
+**Memory** on the 13,244 x 18,724 pages: bytes one decode allocates, and the peak working set of a fresh process that decodes the page once.
+
+| input | allocated MB, old | allocated MB, new | peak working set MiB, old | peak working set MiB, new |
+|---|---|---|---|---|
+| generic, TPGDON | 496.0 | 31.1 | 503 | 60 |
+| generic | 496.0 | 31.1 | 503 | 60 |
+| halftone | 531.0 | 66.0 | 534 | 92 |
+| MMR | 496.1 | 31.1 | 504 | 61 |
+| refinement | 992.0 | 62.2 | 976 | 90 |
+| symbol | 744.0 | 93.1 | 740 | 119 |
+
+MB is millions of bytes; MiB is 2^20 bytes, as the report prints the working set.
+
+**What did not change:** the decoded pixels, the resource limits (`Jbig2Limits` and the pixel budget), which streams are refused and with which exceptions (TPGRON in a refinement region included), and what `Bits` returns.
+
 ## 4.12
 
 **JPEG: `JpegRowReader` reads the next rows of an image without decoding from the top each time** (Codecs #141). `JpegRowReader.Open(data, scale)`, or `Open(data, x, width, scale)` for a range of columns, then `ReadRows(buffer)` until it returns 0: each call fills as many whole rows as fit, tightly packed RGBA, byte for byte the rows of `JpegDecoder.Decode` (its columns). Before this a viewer walking down a large scan in bands had `DecodeRegionTo`, which on a stream without restart markers entropy-decodes from the top for every band. The reader holds what a decode holds while it runs: a few MCU rows of samples, plus the coefficients of a progressive stream, or whole planes for a stream that cannot be decoded a few rows at a time (found at `Open`, so no row is ever decoded again). Damaged streams give what `Decode` gives, rows or the same `InvalidDataException`. Additive; no pixel of an existing call changes.

@@ -136,7 +136,7 @@ public sealed class Jbig2FacadeTests
 
         ImageCodecs.TryDecode(file, out var image).ShouldBeTrue();
         image!.Width.ShouldBe(expected.Width);
-        image.Pixels.ToArray().ShouldBe(new Jbig2Image(expected.Width, expected.Height, expected.Data).ToGray8());
+        image.Pixels.ToArray().ShouldBe(expected.Data.Select(b => b != 0 ? (byte)0 : (byte)255).ToArray());
     }
 
     [Fact]
