@@ -23,6 +23,28 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 - **Errors and cancellation come out as before:** when the source fails at a segment, the ones before it are written and the caller gets that same exception. No compression is still running when `AddPageAsync` completes.
 - An uncompressed page, a page of one segment and `IsPreCompressed` segments go one at a time, as before. An uncompressed segment is now written from the source's own memory instead of a copy of it.
 
+**Measured: a 19,200 x 4,096 RGB page written with Deflate in strips of 64 rows.** "Drawing" is white paper with a grid, diagonals and flat blocks; "scan" is a paper tone gradient with about 3 bits of noise in every channel. "Before" is 4.10 (commit 2c5b8b0, this branch's merge base) with the same report added. Processors is `DOTNET_PROCESSOR_COUNT`. Each cell is the median of five runs, one process each, before and after alternating, with the lowest and highest in brackets. Peak is the whole process's peak working set; it was 250 MiB before the write started, nearly all of it the page.
+
+| page | processors | wall before | wall after | CPU before / after | peak before / after |
+|---|---|---|---|---|---|
+| drawing | 1 | 0.201 s (0.200-0.204) | 0.203 s (0.202-0.204) | 0.20 / 0.20 s | 257 / 253 MiB |
+| drawing | 4 | 0.201 s (0.200-0.203) | 0.084 s (0.083-0.100) | 0.22 / 0.25 s | 257 / 269 MiB |
+| drawing | all (16) | 0.204 s (0.202-0.303) | 0.064 s (0.063-0.097) | 0.20 / 0.44 s | 257 / 314 MiB |
+| scan | 1 | 3.92 s (3.90-3.98) | 3.83 s (3.75-3.86) | 3.92 / 3.80 s | 781 / 260 MiB |
+| scan | 4 | 3.93 s (3.84-3.98) | 1.04 s (1.03-1.09) | 4.03 / 4.09 s | 782 / 295 MiB |
+| scan | all (16) | 3.93 s (3.84-3.95) | 0.47 s (0.42-0.52) | 4.00 / 5.84 s | 782 / 413 MiB |
+
+- **Same bytes.** Both pages, in strips of 64 rows and in 256 x 256 tiles, have the same size and SHA-256 before and after, and after at 1, 4 and 16 processors. So do the single strip and the strips of one row below, and the TIFF of the PNG below.
+- **One processor is not slower:** the differences are within the spread of the runs.
+- **Memory is what the segments in flight need, and on a scan less than before.** Above the 250 MiB held before the write, the new writer added 10, 45 and 163 MiB for the scan at 1, 4 and 16 processors, and 3, 19 and 64 MiB for the drawing. The old writer added 531 MiB for the scan and 7 MiB for the drawing. It made a new copy and a new compressed array for every strip, where the new one reuses its buffers.
+- **256 x 256 tiles (one run each):** drawing 0.27 s before and 0.28 / 0.15 / 0.14 s after at 1 / 4 / 16; scan 2.81 s before and 2.76 / 0.75 / 0.41 s after. Peak: drawing about 480 MiB both ways, scan 728 MiB before and 481 to 492 MiB after.
+- **A page of one segment gains no time**, as expected (scan, three runs: 4.0 s before and after, at 1 and at 16 processors). Its peak fell from 778 to 644 MiB. Segments that come compressed (`IsPreCompressed`) are not compressed again, so they gain nothing either.
+- **Strips of one row on a small page (1,000 x 1,000, three processes of ten writes each):** the scan went from 86 ms to 40 ms at 16 processors and did not change at 1. The drawing, whose 1,000 strips each compress in microseconds, was the same at 1 and 4 processors, but at 16 its median over those ten writes was 34 ms against 29 ms. A run of 100 writes in one process (16 processors, one process each way) shows that to be the start of a process: writes 51 to 100 had a median of 26 ms before and 21 ms after, writes 4 to 10 had 30 ms before and 35 ms after. It spends more CPU there (about 72 ms a write against 63).
+
+**`AddPngPageAsync`, the 19,200 x 14,400 PNG of the 4.10 table below** (three runs each): 2.4 s before and after at 1 processor; 2.1 s before and 1.1 s after at 4 and at 16. CPU 2.3 to 2.5 s throughout. Peak working set fell from 155 to 65 MiB at 1 processor, from 165 to 84 MiB at 4, and from 165 to 136 MiB at 16.
+
+Machine: Intel Core i7-10700 (8 cores, 16 logical processors), 64 GB, Windows 11 Pro x64, power plan High performance, .NET 10.0. The runs were queued as pilot jobs that run alone, but other programs on the desktop still ran: the CPU was 28% in use when the main measurement began and 9% when it ended. The commands are in the summary comment of `benchmarks/SharpAstro.Codecs.Benchmarks/TiffWriteReport.cs`; the two pages here are not the ones in #146, whose times differ.
+
 ## 4.10
 
 **`TiffWriter.AddPngPageAsync` writes a PNG in strips of 64 rows instead of holding the unpacked page three times (Codecs #145).** The IDAT payloads are read where they lie in the file, and each row is inflated and unfiltered as it goes, so what reading a page allocates is one strip and does not grow with the page's height. **A TIFF made by `AddPngPageAsync` now has many strips (`RowsPerStrip` 64) where it had one.** The pixels are the same.
