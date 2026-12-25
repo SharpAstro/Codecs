@@ -14,6 +14,21 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.12
+
+**JPEG: `JpegRowReader` reads the next rows of an image without decoding from the top each time** (Codecs #141). `JpegRowReader.Open(data, scale)`, or `Open(data, x, width, scale)` for a range of columns, then `ReadRows(buffer)` until it returns 0: each call fills as many whole rows as fit, tightly packed RGBA, byte for byte the rows of `JpegDecoder.Decode` (its columns). Before this a viewer walking down a large scan in bands had `DecodeRegionTo`, which on a stream without restart markers entropy-decodes from the top for every band. The reader holds what a decode holds while it runs: a few MCU rows of samples, plus the coefficients of a progressive stream, or whole planes for a stream that cannot be decoded a few rows at a time (found at `Open`, so no row is ever decoded again). Damaged streams give what `Decode` gives, rows or the same `InvalidDataException`. Additive; no pixel of an existing call changes.
+
+Measured on a file of the issue's shape (not the issue's own, which is not in the repository): 14,400 x 10,800 baseline 4:2:0, quality 85, no restart markers, 13,237,446 bytes, written by `JpegEncoder`. Each mode reads the whole image in its own process; medians of 3 alternating runs on an i7-10700 (64 GB, Windows 11 x64, the processes limited to 4 logical processors), with no other build, test or benchmark job running:
+
+| Read the whole image | CPU s | wall s | peak working set MiB |
+|---|---|---|---|
+| one whole decode | 0.86 | 0.83 | 635 |
+| `DecodeRegionTo`, 256 rows a call (43 calls) | 4.78 | 4.70 | 57 |
+| `JpegRowReader`, 256 rows a call (43 calls) | **0.89** | 0.86 | **55** |
+| `JpegRowReader`, 1,024 rows a call (11 calls) | 0.81 | 0.78 | 98 |
+
+So the reader costs about one decode (3 to 4% more here) in the memory of the banded region calls. Peak memory at 1,024 rows is higher because the caller's buffer is 56 MiB instead of 14. The reader's rows were also checked equal to `DecodeTo`'s over all 10,800 rows. `--jpeg-rows-report` in the benchmarks project makes the file and prints the table.
+
 ## 4.11
 
 **`TiffWriter` compresses the strips or tiles of a page in parallel (Codecs #146).** A Deflate or ZlibPkzip page with more than one strip or tile has them deflated on the thread pool, at most one per processor at once. No API change, and every file is byte for byte the one 4.10 wrote.

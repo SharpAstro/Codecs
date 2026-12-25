@@ -161,7 +161,7 @@ public sealed class JpegStripDecodeTests
     internal static byte[] Slice(byte[] j, int from, int to) => j[from..to];
 
     /// <summary>The header with every APP0 (JFIF) segment removed, so colour is decided by the Adobe marker alone.</summary>
-    private static byte[] HeaderWithoutJfif(byte[] j)
+    internal static byte[] HeaderWithoutJfif(byte[] j)
     {
         var sos = FirstSos(j);
         var kept = new List<byte> { 0xFF, 0xD8 };
@@ -178,7 +178,7 @@ public sealed class JpegStripDecodeTests
     }
 
     /// <summary>An APP14 "Adobe" segment: version 100, flags 0, and the colour-transform byte.</summary>
-    private static byte[] AdobeSegment(byte transform) =>
+    internal static byte[] AdobeSegment(byte transform) =>
     [
         0xFF, 0xEE, 0x00, 0x0E,
         (byte)'A', (byte)'d', (byte)'o', (byte)'b', (byte)'e',

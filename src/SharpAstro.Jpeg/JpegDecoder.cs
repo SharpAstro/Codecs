@@ -148,6 +148,9 @@ public static class JpegDecoder
     /// <para>Entropy data outside what the region needs is not read, so damage there is not reported, where
     /// <see cref="Decode"/> would throw or salvage it. Data after the last needed MCU row is not read at all, which includes
     /// any marker that follows the scan.</para>
+    ///
+    /// <para>To walk down an image a band at a time use <see cref="JpegRowReader"/> instead: each region decode of a
+    /// stream without restart markers starts at the top of the scan again, and the reader goes on where it stopped.</para>
     /// </summary>
     /// <param name="data">The JPEG stream.</param>
     /// <param name="region">The pixels wanted, in output pixels at <paramref name="scale"/>.</param>
@@ -267,7 +270,7 @@ public static class JpegDecoder
             throw new ArgumentException($"The target height must be at least 1, got {targetHeight}.", nameof(targetHeight));
     }
 
-    private static int ValidateScale(JpegScale scale)
+    internal static int ValidateScale(JpegScale scale)
     {
         var s = (int)scale;
         if (s != 1 && s != 2 && s != 4 && s != 8)
