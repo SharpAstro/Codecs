@@ -109,6 +109,214 @@ public class CoverageMaskBandTests
         }
     }
 
+    // Every top of the picture, up it, down it and in a fixed shuffled order.
+    private static IEnumerable<int[]> Walks()
+    {
+        var up = Enumerable.Range(0, Picture).ToArray();
+        var shuffled = (int[])up.Clone();
+        new Random(151).Shuffle(shuffled);
+        yield return up;
+        yield return [.. up.Reverse()];
+        yield return shuffled;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMovedMaskHoldsTheWholePicturesBitsAndBytes(bool evenOdd)
+    {
+        var rasterizer = new PolygonRasterizer();
+        foreach (var shape in Shapes())
+        {
+            var whole = Fill(shape, evenOdd, Picture, 0);
+            var painted = new RgbaImage(Width, Picture);
+            painted.Clear(White);
+            Fill(shape, evenOdd, Picture, 0).FlushTo(painted, Colors[1]);
+
+            foreach (var height in WindowHeights)
+            {
+                var mask = new CoverageMask(Width, height);
+                var image = new RgbaImage(Width, height);
+                foreach (var walk in Walks())
+                {
+                    foreach (var top in walk)
+                    {
+                        mask.MoveTo(top);
+                        Assert.Equal(top, mask.Top);
+                        rasterizer.FillInto(mask, shape.Points, shape.Contours, evenOdd);
+                        var rows = Math.Min(height, Picture - top);
+                        for (var y = top; y < top + rows; y++)
+                        {
+                            Assert.True(Bits(whole, y).SequenceEqual(Bits(mask, y)), $"window {height} at {top}, row {y}");
+                        }
+
+                        image.Clear(White);
+                        mask.FlushTo(image, Colors[1]);
+                        Assert.True(
+                            painted.Pixels.AsSpan(top * Width * 4, rows * Width * 4).SequenceEqual(image.Pixels.AsSpan(0, rows * Width * 4)),
+                            $"window {height} at {top}");
+                    }
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(false, 7)]
+    [InlineData(false, 64)]
+    [InlineData(false, 200)]
+    [InlineData(true, 1)]
+    [InlineData(true, 7)]
+    [InlineData(true, 64)]
+    [InlineData(true, 200)]
+    public void APageWalkedWithOneMaskIsTheWholePicture(bool evenOdd, int bandRows)
+    {
+        var rasterizer = new PolygonRasterizer();
+        var mask = new CoverageMask(Width, Math.Min(bandRows, Picture));
+        foreach (var shape in Shapes())
+        {
+            var whole = new RgbaImage(Width, Picture);
+            whole.Clear(White);
+            Fill(shape, evenOdd, Picture, 0).FlushTo(whole, Colors[1]);
+
+            var page = new byte[Width * Picture * 4];
+            for (var top = 0; top < Picture; top += bandRows)
+            {
+                // The last band's image holds only the rows left, fewer than the mask's.
+                var band = new RgbaImage(Width, Math.Min(bandRows, Picture - top));
+                band.Clear(White);
+                mask.MoveTo(top);
+                rasterizer.FillInto(mask, shape.Points, shape.Contours, evenOdd);
+                mask.FlushTo(band, Colors[1]);
+                band.Pixels.AsSpan(0, band.Height * Width * 4).CopyTo(page.AsSpan(top * Width * 4));
+            }
+
+            Assert.Equal(whole.Pixels.AsSpan(0, page.Length).ToArray(), page);
+            Assert.True(mask.IsEmpty);
+            for (var y = mask.Top; y < mask.Top + mask.Height; y++) Assert.All(mask.Row(y).ToArray(), v => Assert.Equal(0f, v));
+            mask.MoveTo(0);
+            Assert.Equal(0, mask.Top);
+        }
+    }
+
+    [Fact]
+    public void AfterAMoveRowsTakeTheNewNumbers()
+    {
+        var mask = new CoverageMask(Width, 16, 32);
+        mask.MoveTo(100);
+
+        mask.MaxRow(100, 2, [0.25f]);
+        mask.MaxPixel(3, 115, 0.5f);
+        Assert.Equal(0.25f, mask.Row(100)[2]);
+        Assert.Equal(0.5f, mask.Row(115)[3]);
+
+        mask.FlushTo(new RgbaImage(Width, 16), White);
+        foreach (var y in new[] { 32, 47, 99, 116 })
+        {
+            var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => mask.Row(y).Length);
+            Assert.Contains("100..115", thrown.Message);
+            mask.MaxRow(y, [1f]);
+            mask.MaxPixel(3, y, 1f);
+            Assert.True(mask.IsEmpty);
+        }
+    }
+
+    [Fact]
+    public void AFillAfterAMoveSweepsOnlyTheNewRows()
+    {
+        var mask = new CoverageMask(Width, 16);
+        var rasterizer = new PolygonRasterizer();
+        mask.MoveTo(500);
+        rasterizer.FillInto(mask, [4, -1000, 40, -1000, 40, 508, 4, 508], [], evenOdd: false);
+
+        // Rows 500 to 508: the shape ends inside the window.
+        Assert.Equal(9, rasterizer.RowsSwept);
+        Assert.Equal(1f, mask.Row(500)[10]);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    [InlineData(int.MaxValue - 16 + 1)]
+    [InlineData(int.MaxValue)]
+    public void AMoveOutOfRangeIsRefusedAndChangesNothing(int top)
+    {
+        var mask = new CoverageMask(Width, 16, 32);
+        Assert.Throws<ArgumentOutOfRangeException>(() => mask.MoveTo(top));
+        Assert.Equal(32, mask.Top);
+
+        mask.MaxPixel(3, 40, 0.5f);
+        Assert.Throws<ArgumentOutOfRangeException>(() => mask.MoveTo(top));
+        Assert.Equal(32, mask.Top);
+        Assert.Equal(0.5f, mask.Row(40)[3]);
+    }
+
+    [Fact]
+    public void TheHighestTopIsAccepted()
+    {
+        var mask = new CoverageMask(Width, 16);
+        mask.MoveTo(int.MaxValue - 16);
+        Assert.Equal(int.MaxValue - 16, mask.Top);
+    }
+
+    [Theory]
+    [InlineData(false, 32)]
+    [InlineData(false, 100)]
+    [InlineData(true, 32)]
+    [InlineData(true, 100)]
+    public void AMaskWithUnflushedCoverageDoesNotMove(bool byFill, int top)
+    {
+        var mask = new CoverageMask(Width, 16, 32);
+        if (byFill) new PolygonRasterizer().FillInto(mask, [4, 33, 40, 33, 40, 34, 4, 34], [], evenOdd: false);
+        else mask.MaxPixel(10, 33, 1f);
+
+        // To the top it already has as well.
+        Assert.Throws<InvalidOperationException>(() => mask.MoveTo(top));
+        Assert.Equal(32, mask.Top);
+        Assert.False(mask.IsEmpty);
+        Assert.Equal(1f, mask.Row(33)[10]);
+    }
+
+    [Fact]
+    public void AMaskOverTheCallersArrayMoves()
+    {
+        const int start = 5, stride = Width + 3;
+        var array = new float[start + stride * 16];
+        var mask = new CoverageMask(array, start, stride, Width, 16);
+        mask.MoveTo(64);
+        mask.MaxPixel(3, 65, 0.5f);
+
+        Assert.Equal(64, mask.Top);
+        Assert.Equal(0.5f, array[start + stride + 3]);
+        Assert.Equal(0.5f, mask.Row(65)[3]);
+    }
+
+    [Fact]
+    public void WalkingATallerPictureAllocatesNoMore()
+    {
+        const int bandRows = 16;
+        var shape = Shapes().First();
+        var rasterizer = new PolygonRasterizer();
+        var mask = new CoverageMask(Width, bandRows);
+        var image = new RgbaImage(Width, bandRows);
+
+        void Walk(int height)
+        {
+            for (var top = 0; top < height; top += bandRows)
+            {
+                mask.MoveTo(top);
+                rasterizer.FillInto(mask, shape.Points, shape.Contours, evenOdd: false);
+                mask.FlushTo(image, Colors[0]);
+            }
+        }
+
+        Walk(Picture * 2);
+        var once = AllocationReadings.Least(() => Walk(Picture));
+        var twice = AllocationReadings.Least(() => Walk(Picture * 2));
+        Assert.True(twice <= once, $"{once} bytes for the picture, {twice} for one twice as tall");
+    }
+
     [Fact]
     public void TakingTheTopOffThePointsInsteadGivesOtherBits()
     {

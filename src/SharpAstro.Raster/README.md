@@ -61,15 +61,17 @@ allocation and no interface call.
 ## A picture a band at a time
 
 A picture too large for one bitmap can be drawn a band of rows at a time: `new CoverageMask(width, height, top)` holds
-rows `top` to `top + height - 1`, and `FlushTo` composites them onto a band-sized image. Hand every band the same points,
+rows `top` to `top + height - 1`, and `FlushTo` composites them onto a band-sized image. `MoveTo(top)` gives a flushed
+mask other rows, so one mask serves every band. Hand every band the same points,
 in the picture's coordinates. Subtracting `top` from them first rounds `float`s differently and can move an edge pixel.
 
 ```csharp
 var rasterizer = new PolygonRasterizer();
 var band = new RgbaImage(width, bandHeight);
+var mask = new CoverageMask(width, bandHeight);
 for (var top = 0; top < pictureHeight; top += bandHeight)
 {
-    var mask = new CoverageMask(width, bandHeight, top);
+    mask.MoveTo(top);
     band.Clear(white);
     rasterizer.FillInto(mask, points, [], evenOdd: false);
     mask.FlushTo(band, color);

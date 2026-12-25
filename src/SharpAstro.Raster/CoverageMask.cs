@@ -17,7 +17,8 @@ namespace SharpAstro.Raster;
 ///
 /// <para><b>A mask can hold a band of a larger picture</b> (<see cref="Top"/>): its rows are
 /// <c>Top..Top + Height - 1</c>, and <see cref="Row"/>, <see cref="MaxRow(int, int, ReadOnlySpan{float})"/>,
-/// <see cref="MaxPixel"/> and a fill all take the picture's row numbers.</para>
+/// <see cref="MaxPixel"/> and a fill all take the picture's row numbers. <see cref="MoveTo"/> gives a mask other rows
+/// to hold, so that one mask serves every band of a page.</para>
 /// </summary>
 public sealed class CoverageMask
 {
@@ -41,6 +42,7 @@ public sealed class CoverageMask
     /// picture's own coordinates, so their coverage is bit for bit that of a mask as tall as the picture. Do not take
     /// the band's top off the points instead: in <see cref="float"/> that rounds them differently.
     /// <para><see cref="Width"/> and <see cref="Height"/> are the size of what the mask holds, not of the picture.</para>
+    /// <para><paramref name="top"/> is where the mask starts; <see cref="MoveTo"/> gives it other rows later.</para>
     /// </summary>
     public CoverageMask(int width, int height, int top)
     {
@@ -92,10 +94,36 @@ public sealed class CoverageMask
     public int Width { get; }
     public int Height { get; }
 
-    /// <summary>The picture's row number of the first row the mask holds; 0 unless constructed otherwise.</summary>
-    public int Top { get; }
+    /// <summary>The picture's row number of the first row the mask holds; 0 unless constructed or moved otherwise.</summary>
+    public int Top { get; private set; }
 
     public bool IsEmpty => _dirtyTop > _dirtyBottom;
+
+    /// <summary>
+    /// Makes the mask hold the picture's rows <paramref name="top"/> to <c>top + Height - 1</c> from now on, with its
+    /// own array kept, so that a page drawn a band of rows at a time needs one mask rather than one per band.
+    /// <para>The mask must be empty. <see cref="FlushTo"/> empties it, with a fully transparent colour too. It is
+    /// refused rather than cleared, because an operation that vanished would go unnoticed.</para>
+    /// <para>It works on a mask over an array of the caller's as well: the window stays where it is in the array, and
+    /// only the row numbers change.</para>
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="top"/> is negative or above <c>int.MaxValue - Height</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The mask holds coverage that was not flushed, even if <paramref name="top"/> is <see cref="Top"/>.
+    /// </exception>
+    public void MoveTo(int top)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(top);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(top, int.MaxValue - Height);
+        if (!IsEmpty)
+        {
+            throw new InvalidOperationException("The mask holds coverage that was not flushed; flush it before moving it.");
+        }
+
+        Top = top;
+    }
 
     /// <summary>The coverage of the picture's row <paramref name="y"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The row is outside <c>Top..Top + Height - 1</c>.</exception>
@@ -174,7 +202,8 @@ public sealed class CoverageMask
     /// paints nothing, but what it gathered must not carry into the next operation.
     /// <para>The image holds the same rows as the mask: the picture's row <c>y</c> goes onto the image's row
     /// <c>y - Top</c>, and rows past the image's height are dropped. So the image's clip and content transform are in
-    /// its own coordinates, not the picture's.</para>
+    /// its own coordinates, not the picture's. An image with fewer rows than the mask (a last, shorter band) thus takes
+    /// the rows it has, and the rest of the coverage is dropped and cleared.</para>
     /// </summary>
     public void FlushTo(RgbaImage image, RGBAColor32 color)
     {

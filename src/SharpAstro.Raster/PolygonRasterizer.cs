@@ -84,10 +84,10 @@ public sealed class PolygonRasterizer
         BuildEdges(points, contourStarts, n);
         if (_edges.Count == 0) return;
 
-        // Sorting by YMin is what makes the active list a moving window rather than a rescan. A struct
-        // comparer, not a lambda: the sort calls it O(n log n) times and a delegate call is not inlined.
+        // Sorting by YMin is what makes the active list a moving window rather than a rescan. A cached
+        // delegate: given a struct comparer, the span sort boxes it and makes a delegate on every call.
         // The order among equal YMin does not reach a pixel (see SortByX).
-        CollectionsMarshal.AsSpan(_edges).Sort(new ByYMin());
+        CollectionsMarshal.AsSpan(_edges).Sort(ByYMin);
 
         float minY = float.MaxValue, maxY = float.MinValue;
         foreach (var e in _edges)
@@ -172,15 +172,9 @@ public sealed class PolygonRasterizer
         }
     }
 
-    private readonly struct ByYMin : IComparer<Edge>
-    {
-        public int Compare(Edge p, Edge q) => p.YMin.CompareTo(q.YMin);
-    }
+    private static readonly Comparison<Edge> ByYMin = static (p, q) => p.YMin.CompareTo(q.YMin);
 
-    private readonly struct ByX : IComparer<(float X, int Dir)>
-    {
-        public int Compare((float X, int Dir) p, (float X, int Dir) q) => p.X.CompareTo(q.X);
-    }
+    private static readonly Comparison<(float X, int Dir)> ByX = static (p, q) => p.X.CompareTo(q.X);
 
     /// <summary>
     /// The crossings of one sub-scanline in x order: an insertion sort for the few a sub-scanline usually
@@ -193,7 +187,7 @@ public sealed class PolygonRasterizer
     {
         if (crossings.Length > 32)
         {
-            crossings.Sort(new ByX());
+            crossings.Sort(ByX);
             return;
         }
 
@@ -201,7 +195,7 @@ public sealed class PolygonRasterizer
         {
             var item = crossings[i];
             var j = i - 1;
-            // CompareTo, not >, so a NaN crossing sorts as the comparer above sorts it.
+            // CompareTo, not >, so a NaN crossing sorts as the comparison above sorts it.
             while (j >= 0 && crossings[j].X.CompareTo(item.X) > 0)
             {
                 crossings[j + 1] = crossings[j];
