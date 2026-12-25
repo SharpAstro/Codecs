@@ -349,7 +349,7 @@ internal static class InverseWavelet
         LiftRowFrom97(row, above, below, c);
     }
 
-    private static void ScaleInPlace(Span<float> row, float scale)
+    internal static void ScaleInPlace(Span<float> row, float scale)
     {
         var x = 0;
         var factor = new Vector<float>(scale);
@@ -359,7 +359,7 @@ internal static class InverseWavelet
     }
 
     /// <summary><c>row -= c * (above + below)</c>, element-wise: one row of a vertical lifting step.</summary>
-    private static void LiftRowFrom97(Span<float> row, ReadOnlySpan<float> above, ReadOnlySpan<float> below, float c)
+    internal static void LiftRowFrom97(Span<float> row, ReadOnlySpan<float> above, ReadOnlySpan<float> below, float c)
     {
         ref var r = ref MemoryMarshal.GetReference(row);
         ref var a = ref MemoryMarshal.GetReference(above);
@@ -458,7 +458,7 @@ internal static class InverseWavelet
     /// interleaved on the way out. Each sample still gets the same operations in the same order
     /// (<c>x - c * (a + b)</c>, a multiply and a subtract, never a fused one), so the floats are the same.
     /// </summary>
-    private static void FilterRowVector97(
+    internal static void FilterRowVector97(
         Span<float> destination, int i0, int i1,
         float[] low, int lowBase, int lowU0, float[] high, int highBase, int highU0, float[] scratch)
     {
@@ -756,41 +756,53 @@ internal static class InverseWavelet
 
         var firstEven = (y0 & 1) == 0 ? 0 : 1;
         var firstOdd = 1 - firstEven;
-        var two = new Vector<int>(2);
 
         // Step 1: every even row, less a quarter of the two odd rows beside it, rounded down.
         for (var j = firstEven; j < height; j += 2)
         {
-            var row = samples.Slice(j * width, width);
-            var above = samples.Slice(MirrorRow(j - 1, height) * width, width);
-            var below = samples.Slice(MirrorRow(j + 1, height) * width, width);
-
-            var x = 0;
-            for (; x <= width - Vector<int>.Count; x += Vector<int>.Count)
-            {
-                var sum = new Vector<int>(above[x..]) + new Vector<int>(below[x..]) + two;
-                (new Vector<int>(row[x..]) - Vector.ShiftRightArithmetic(sum, 2)).CopyTo(row[x..]);
-            }
-
-            for (; x < width; x++) row[x] -= (above[x] + below[x] + 2) >> 2;
+            UpdateRow53(
+                samples.Slice(j * width, width),
+                samples.Slice(MirrorRow(j - 1, height) * width, width),
+                samples.Slice(MirrorRow(j + 1, height) * width, width));
         }
 
         // Step 2: every odd row, plus half of the two even rows beside it, now recovered.
         for (var j = firstOdd; j < height; j += 2)
         {
-            var row = samples.Slice(j * width, width);
-            var above = samples.Slice(MirrorRow(j - 1, height) * width, width);
-            var below = samples.Slice(MirrorRow(j + 1, height) * width, width);
-
-            var x = 0;
-            for (; x <= width - Vector<int>.Count; x += Vector<int>.Count)
-            {
-                var sum = new Vector<int>(above[x..]) + new Vector<int>(below[x..]);
-                (new Vector<int>(row[x..]) + Vector.ShiftRightArithmetic(sum, 1)).CopyTo(row[x..]);
-            }
-
-            for (; x < width; x++) row[x] += (above[x] + below[x]) >> 1;
+            PredictRow53(
+                samples.Slice(j * width, width),
+                samples.Slice(MirrorRow(j - 1, height) * width, width),
+                samples.Slice(MirrorRow(j + 1, height) * width, width));
         }
+    }
+
+    /// <summary><c>row -= (above + below + 2) >> 2</c>, element-wise: one row of the 5/3's first vertical step.</summary>
+    internal static void UpdateRow53(Span<int> row, ReadOnlySpan<int> above, ReadOnlySpan<int> below)
+    {
+        var width = row.Length;
+        var two = new Vector<int>(2);
+        var x = 0;
+        for (; x <= width - Vector<int>.Count; x += Vector<int>.Count)
+        {
+            var sum = new Vector<int>(above[x..]) + new Vector<int>(below[x..]) + two;
+            (new Vector<int>(row[x..]) - Vector.ShiftRightArithmetic(sum, 2)).CopyTo(row[x..]);
+        }
+
+        for (; x < width; x++) row[x] -= (above[x] + below[x] + 2) >> 2;
+    }
+
+    /// <summary><c>row += (above + below) >> 1</c>, element-wise: one row of the 5/3's second vertical step.</summary>
+    internal static void PredictRow53(Span<int> row, ReadOnlySpan<int> above, ReadOnlySpan<int> below)
+    {
+        var width = row.Length;
+        var x = 0;
+        for (; x <= width - Vector<int>.Count; x += Vector<int>.Count)
+        {
+            var sum = new Vector<int>(above[x..]) + new Vector<int>(below[x..]);
+            (new Vector<int>(row[x..]) + Vector.ShiftRightArithmetic(sum, 1)).CopyTo(row[x..]);
+        }
+
+        for (; x < width; x++) row[x] += (above[x] + below[x]) >> 1;
     }
 
     /// <summary>
@@ -996,7 +1008,7 @@ internal static class InverseWavelet
     /// <paramref name="lowCount"/>. The extended line is filled from both halves before anything is written back, so
     /// the result may go over its own source.
     /// </summary>
-    private static void RowInPlace53(Span<int> row, int lowCount, int i0, int i1, int[] extended, int[] lifted)
+    internal static void RowInPlace53(Span<int> row, int lowCount, int i0, int i1, int[] extended, int[] lifted)
     {
         var length = i1 - i0;
         if (length <= 0) return;
@@ -1054,12 +1066,12 @@ internal static class InverseWavelet
     }
 
     // T.800 Table F.4: the 9/7 lifting parameters and scaling factor.
-    private const float Alpha = -1.586134342059924f;
-    private const float Beta = -0.052980118572961f;
-    private const float Gamma = 0.882911075530934f;
-    private const float Delta = 0.443506852043971f;
-    private const float K = 1.230174104914001f;
-    private const float InverseK = 1f / K;
+    internal const float Alpha = -1.586134342059924f;
+    internal const float Beta = -0.052980118572961f;
+    internal const float Gamma = 0.882911075530934f;
+    internal const float Delta = 0.443506852043971f;
+    internal const float K = 1.230174104914001f;
+    internal const float InverseK = 1f / K;
 
     /// <summary>
     /// How far the signal is extended past each end before filtering. Each of the four lifting
@@ -1068,7 +1080,7 @@ internal static class InverseWavelet
     /// inward per step: four steps, four samples. With this margin every wrong value is in the
     /// extension and none is in the signal.
     /// </summary>
-    private const int IrreversibleMargin = 4;
+    internal const int IrreversibleMargin = 4;
 
     /// <summary>
     /// T.800 F.3.7 (1D_SR) with the irreversible filter of F.3.8.2, over the half-open index range
@@ -1181,7 +1193,7 @@ internal static class InverseWavelet
     /// reference. Refusing beats emitting a number no oracle has ever confirmed;
     /// the whole family's discipline.
     /// </summary>
-    private static void RefuseALoneHighPassSample(int i0)
+    internal static void RefuseALoneHighPassSample(int i0)
     {
         if ((i0 & 1) == 0) return;
 
@@ -1210,7 +1222,7 @@ internal static class InverseWavelet
     /// <see cref="Mirror"/> one row beyond either edge of a column of <paramref name="height"/>
     /// rows (at least two), in row numbers from 0, which is as far as a lifting step reaches.
     /// </summary>
-    private static int MirrorRow(int row, int height) =>
+    internal static int MirrorRow(int row, int height) =>
         row < 0 ? -row : row >= height ? 2 * (height - 1) - row : row;
 
     /// <summary>Floor of half, correct for negative values (<c>>></c>, not <c>/</c>).</summary>

@@ -886,6 +886,15 @@ written once, no second array). Rules that hold for all of them:
 - **The facade's `TryDecode` has no scratch overload** and no reduce: `ToRaster(data, reduce)` is internal for the tests
   and the benchmark.
 
+### A component a row at a time (Codecs #142, internal)
+
+`ComponentRows<T>` gives one tile-component's samples at the decoded resolution top to bottom, before the level shift and
+the component transform, bit for bit what the whole-plane reconstruction leaves (`Jpeg2000ComponentRowsTests`). Each
+subband holds one row of code-blocks (`BlockDecoder` writes it through a negative `Subband.Offset`), and each resolution
+level above the lowest a ring of rows: 6 for the 9/7 (row `j` is last read at vertical step `j + 5`), 4 for the 5/3
+(`j + 3`). The vertical steps are `VerticalStep97`'s and `FilterColumns`' with row numbers taken modulo the ring, so
+a change to either belongs in both. The whole decodes do not use it: they are its reference.
+
 ### Registered with the facade in 3.16
 
 JP2 and raw J2K both have magic bytes (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A` and `FF 4F FF 51`), and
