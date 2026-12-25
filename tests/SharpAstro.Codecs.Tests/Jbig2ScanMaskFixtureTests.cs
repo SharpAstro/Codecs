@@ -70,7 +70,7 @@ public sealed class Jbig2ScanMaskFixtureTests(ITestOutputHelper output)
     }
 
     /// <summary>Reads a binary PBM (P4) into one byte per pixel, 1 = black.</summary>
-    private static (int Width, int Height, byte[] Bits) ReadPbm(string path)
+    internal static (int Width, int Height, byte[] Bits) ReadPbm(string path)
     {
         var data = File.ReadAllBytes(path);
         var position = 0;

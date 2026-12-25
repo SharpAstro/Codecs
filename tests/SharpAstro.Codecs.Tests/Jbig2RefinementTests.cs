@@ -49,9 +49,9 @@ public sealed class Jbig2RefinementTests
         var mq = new MqDecoder(coded);
         var decoded = RefinementRegionDecoder.Decode(
             ref mq, contexts, target.Width, target.Height, template,
-            reference, 0, 0, tpgron, RefinementRegionDecoder.NominalAt, Jbig2PixelBudget.Unmetered());
+            reference.Pack(), 0, 0, tpgron, RefinementRegionDecoder.NominalAt, Jbig2PixelBudget.Unmetered());
 
-        decoded.Data.ShouldBe(target.Data);
+        decoded.ToBytes().ShouldBe(target.Data);
     }
 
     /// <summary>
@@ -153,7 +153,7 @@ public sealed class Jbig2RefinementTests
             var mq = new MqDecoder(new byte[16]);
             RefinementRegionDecoder.Decode(
                 ref mq, contexts, target.Width, target.Height, template,
-                reference, 0, 0, typicalPrediction: true, RefinementRegionDecoder.NominalAt,
+                reference.Pack(), 0, 0, typicalPrediction: true, RefinementRegionDecoder.NominalAt,
                 Jbig2PixelBudget.Unmetered());
         });
 

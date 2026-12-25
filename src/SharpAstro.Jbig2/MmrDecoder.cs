@@ -50,10 +50,26 @@ internal ref struct MmrDecoder
     /// </summary>
     /// <exception cref="InvalidDataException">The coded data is malformed or ends early.</exception>
     /// <exception cref="NotSupportedException">The data uses a 2D extension code, which includes T.6's uncompressed mode.</exception>
-    public static Jbig2Bitmap Decode(ReadOnlySpan<byte> data, int width, int height, Jbig2PixelBudget budget)
+    public static Jbig2PackedBitmap Decode(ReadOnlySpan<byte> data, int width, int height, Jbig2PixelBudget budget)
+    {
+        var sink = new Jbig2PackedSink(width, height);
+        Decode(data, width, height, budget, ref sink);
+        return sink.Bitmap;
+    }
+
+    /// <summary>
+    /// As <see cref="Decode(ReadOnlySpan{byte}, int, int, Jbig2PixelBudget)"/>, but each line is painted into one byte row
+    /// and handed to <paramref name="sink"/>.
+    /// </summary>
+    public static void Decode<TSink>(
+        ReadOnlySpan<byte> data, int width, int height, Jbig2PixelBudget budget, ref TSink sink)
+        where TSink : struct, IJbig2RowSink
     {
         budget.Charge(width, height);
-        var bitmap = new Jbig2Bitmap(width, height);
+        Jbig2Limits.CheckBitmap(width, height);
+
+        // T.6 keeps the line above as changing elements, so one byte row is all the pixels it needs.
+        var row = new byte[width];
         var decoder = new MmrDecoder(data);
 
         // Changing-element positions for the current and reference lines. A line
@@ -70,13 +86,12 @@ internal ref struct MmrDecoder
         for (var y = 0; y < height; y++)
         {
             var count = decoder.DecodeRow(reference, referenceCount, current, width);
-            PaintRow(bitmap.Data.AsSpan(y * width, width), current, count);
+            PaintRow(row, current, count);
+            sink.Row(y, row, repeated: false);
 
             (reference, current) = (current, reference);
             referenceCount = count;
         }
-
-        return bitmap;
     }
 
     /// <summary>

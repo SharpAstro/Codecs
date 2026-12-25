@@ -57,6 +57,14 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jbig2-report
+        // (optional: --runs=N  --large=<dir>  --once=<file>)
+        if (args.Length > 0 && args[0] == "--jbig2-report")
+        {
+            Environment.Exit(Jbig2DecodeReport.Run(args));
+            return;
+        }
+
         // --profile-jpeg2000 <reduce> [seconds]: single-thread decode loop of the IA scan, for a CPU sampler (dotnet-trace).
         if (args.Length > 1 && args[0] == "--profile-jpeg2000")
         {

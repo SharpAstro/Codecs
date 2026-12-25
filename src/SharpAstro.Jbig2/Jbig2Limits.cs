@@ -11,9 +11,10 @@ namespace SharpAstro.Jbig2;
 /// directly — a region's width and height — and the MQ decoder deliberately keeps
 /// producing decisions past the end of its data (T.88 E.3.4 reads every byte after
 /// the end as <c>0xFF</c>), so running out of input is <em>not</em> a backstop. A
-/// region declaring 46340x46340 therefore costs 2 GiB and billions of decisions no
+/// region declaring 46340x46340 therefore cost 2 GiB and billions of decisions no
 /// matter how few bytes back it: measured at 82 input bytes for 2 GiB, an
-/// amplification of 26 million to one.
+/// amplification of 26 million to one (at a byte a pixel, as bitmaps were held then; packing divides the memory by
+/// eight and leaves the decisions).
 /// </para>
 /// <para>
 /// Compression ratio is not a usable bound either. A blank 1200 dpi page with
@@ -27,26 +28,45 @@ namespace SharpAstro.Jbig2;
 internal static class Jbig2Limits
 {
     /// <summary>
-    /// Most pixels any single bitmap may have: 2^28, or 256 MiB at this decoder's
-    /// one byte per pixel. A 1200 dpi A4 page is 9921 x 14031 ≈ 139 Mpixels, so
+    /// Most pixels any single bitmap may have: 2^28, or 32 MiB packed, and 256 MiB as the
+    /// byte-a-pixel copy <c>Bits</c> makes. A 1200 dpi A4 page is 9921 x 14031 ≈ 139 Mpixels, so
     /// this admits the largest plausible scan with room over it.
     /// <para>
     /// It also keeps <c>width * height</c> an order of magnitude clear of
     /// <see cref="int"/> overflow, which is what the previous ceiling of
     /// <c>1L &lt;&lt; 31</c> did not: an area of exactly 2^31 passed a
     /// <c>&gt;</c> test and then overflowed the <c>checked</c> multiply in
-    /// <see cref="Jbig2Bitmap"/>, turning a malformed stream into an
+    /// the byte-a-pixel bitmap of the time, turning a malformed stream into an
     /// <see cref="OverflowException"/> instead of a rejection.
     /// </para>
     /// </summary>
     public const int MaxBitmapPixels = 1 << 28;
 
     /// <summary>
+    /// The one check every bitmap, packed or not, is sized against. It is the backstop for every sizing path at once:
+    /// the segment layer bounds region and page geometry before it gets here, but symbol dictionaries do not go through
+    /// region info at all. A symbol's width and height accumulate from coded deltas (§6.5.8) with nothing but "&gt; 0"
+    /// on them, so a one-symbol dictionary could otherwise name a 46000 x 46000 glyph.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">A dimension is not positive.</exception>
+    /// <exception cref="InvalidDataException">The area is past <see cref="MaxBitmapPixels"/>: the numbers came off
+    /// the wire, so this is malformed data rather than a bad argument.</exception>
+    public static void CheckBitmap(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Bitmap dimensions must be positive.");
+
+        if ((long)width * height > MaxBitmapPixels)
+            throw new InvalidDataException(
+                $"JBIG2: a {width}x{height} bitmap is {(long)width * height:N0} pixels, past the " +
+                $"{MaxBitmapPixels:N0} this decoder will allocate for one bitmap.");
+    }
+
+    /// <summary>
     /// Most cells a halftone grid may have: 2^24. Lower than
-    /// <see cref="MaxBitmapPixels"/> on purpose — the grey-scale procedure of
-    /// Annex C.5 holds an <see cref="int"/> accumulator plus a byte plane per
-    /// cell, so a cell costs five bytes rather than one, and it decodes one
-    /// bitplane per bit of grey depth.
+    /// <see cref="MaxBitmapPixels"/> on purpose: a cell costs one byte to hold in
+    /// the grey-scale procedure of Annex C.5, but it is decoded once per bit of
+    /// grey depth, up to eight times, and each cell then stamps a whole pattern.
     /// </summary>
     public const int MaxHalftoneGridCells = 1 << 24;
 

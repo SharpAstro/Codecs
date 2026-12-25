@@ -37,7 +37,7 @@ public sealed class Jbig2EncoderFixtureTests
     // The pattern the committed fixtures encode: a bordered box over a diagonal
     // brick tiling, 32x16. Chosen to exercise long runs, short runs, and edges
     // rather than to look like anything.
-    private static readonly string[] Expected =
+    internal static readonly string[] Expected =
     [
         "################################",
         "###...###...###...###...###...##",

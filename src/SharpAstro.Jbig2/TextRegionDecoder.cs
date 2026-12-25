@@ -104,18 +104,21 @@ internal static class TextRegionDecoder
     /// The decode's remaining pixel allowance, charged for the region canvas and
     /// again by each per-instance refinement.
     /// </param>
-    public static Jbig2Bitmap Decode(
+    public static Jbig2PackedBitmap Decode(
         ref MqDecoder mq,
         TextRegionParameters p,
-        Jbig2Bitmap[] symbols,
+        Jbig2PackedBitmap[] symbols,
         Fields fields,
         scoped Span<byte> idContexts,
         scoped Span<byte> refinementContexts,
         scoped ReadOnlySpan<sbyte> refinementAt,
-        Jbig2PixelBudget budget)
+        Jbig2PixelBudget budget,
+        Jbig2RowScratch? scratch = null)
     {
         budget.Charge(p.Width, p.Height);
-        var region = new Jbig2Bitmap(p.Width, p.Height, p.DefaultPixel);
+        var region = new Jbig2PackedBitmap(p.Width, p.Height);
+        if (p.DefaultPixel != 0) region.Fill(black: true);
+        if (p.Refine) scratch ??= new Jbig2RowScratch();
         var codeLength = SymbolCodeLength(symbols.Length);
 
         // §6.4.5 step 1: the first strip's T is coded as a negative offset, so
@@ -150,7 +153,7 @@ internal static class TextRegionDecoder
                     if (ri == ArithIntDecoder.OutOfBand)
                         throw new InvalidDataException("JBIG2: unexpected OOB in a text region refinement flag.");
 
-                    symbol = RefineInstance(ref mq, p, fields, symbol, refinementContexts, refinementAt, budget);
+                    symbol = RefineInstance(ref mq, p, fields, symbol, refinementContexts, refinementAt, budget, scratch!);
                 }
 
                 curs = PlaceSymbol(region, symbol, p, curs, t);
@@ -179,14 +182,15 @@ internal static class TextRegionDecoder
     /// dictionary symbol for this placement only. The size delta is split across
     /// both edges, which is why the reference offset picks up half of it.
     /// </summary>
-    private static Jbig2Bitmap RefineInstance(
+    private static Jbig2PackedBitmap RefineInstance(
         ref MqDecoder mq,
         TextRegionParameters p,
         Fields fields,
-        Jbig2Bitmap symbol,
+        Jbig2PackedBitmap symbol,
         scoped Span<byte> refinementContexts,
         scoped ReadOnlySpan<sbyte> refinementAt,
-        Jbig2PixelBudget budget)
+        Jbig2PixelBudget budget,
+        Jbig2RowScratch scratch)
     {
         var rdw = Require(fields.Rdw.Decode(ref mq), "IARDW");
         var rdh = Require(fields.Rdh.Decode(ref mq), "IARDH");
@@ -201,7 +205,7 @@ internal static class TextRegionDecoder
         return RefinementRegionDecoder.Decode(
             ref mq, refinementContexts, width, height, p.RefinementTemplate, symbol,
             FloorHalf(rdw) + rdx, FloorHalf(rdh) + rdy,
-            typicalPrediction: false, refinementAt, budget);
+            typicalPrediction: false, refinementAt, budget, scratch);
     }
 
     /// <summary>
@@ -213,7 +217,7 @@ internal static class TextRegionDecoder
     /// Either way the next symbol's gap is measured from the edge just passed.
     /// </para>
     /// </summary>
-    private static int PlaceSymbol(Jbig2Bitmap region, Jbig2Bitmap symbol, TextRegionParameters p, int curs, int t)
+    private static int PlaceSymbol(Jbig2PackedBitmap region, Jbig2PackedBitmap symbol, TextRegionParameters p, int curs, int t)
     {
         var w = symbol.Width;
         var h = symbol.Height;

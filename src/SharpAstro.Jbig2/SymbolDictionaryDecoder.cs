@@ -55,10 +55,10 @@ internal static class SymbolDictionaryDecoder
     /// deltas and are bounded only by "&gt; 0", so the declared symbol count times
     /// the per-bitmap ceiling is not a useful bound on its own.
     /// </param>
-    public static Jbig2Bitmap[] Decode(
+    public static Jbig2PackedBitmap[] Decode(
         ref MqDecoder mq,
         SymbolDictionaryParameters p,
-        Jbig2Bitmap[] inputSymbols,
+        Jbig2PackedBitmap[] inputSymbols,
         scoped ReadOnlySpan<sbyte> at,
         scoped ReadOnlySpan<sbyte> refinementAt,
         Jbig2PixelBudget budget)
@@ -83,7 +83,9 @@ internal static class SymbolDictionaryDecoder
             ? new byte[ArithIntDecoder.IdContextSize(codeLength)]
             : [];
 
-        var newSymbols = new List<Jbig2Bitmap>(p.NewSymbols);
+        var newSymbols = new List<Jbig2PackedBitmap>(p.NewSymbols);
+        // One set of byte rows for every symbol of the dictionary.
+        var scratch = new Jbig2RowScratch();
         var height = 0;
 
         while (newSymbols.Count < p.NewSymbols)
@@ -116,10 +118,10 @@ internal static class SymbolDictionaryDecoder
                 newSymbols.Add(p.RefinementAggregate
                     ? DecodeAggregate(
                         ref mq, p, inputSymbols, newSymbols, width, height, codeLength,
-                        ai, fields, idContexts, refinementContexts, refinementAt, budget)
+                        ai, fields, idContexts, refinementContexts, refinementAt, budget, scratch)
                     : GenericRegionDecoder.Decode(
                         ref mq, genericContexts, width, height, p.Template,
-                        typicalPrediction: false, at, budget));
+                        typicalPrediction: false, at, budget, scratch));
             }
 
             // Progress guard — the same discipline MmrDecoder applies to its own
@@ -145,11 +147,11 @@ internal static class SymbolDictionaryDecoder
     /// says "this glyph is that glyph with a few pixels different" — and the
     /// multi-instance case falls back on a whole text region.
     /// </summary>
-    private static Jbig2Bitmap DecodeAggregate(
+    private static Jbig2PackedBitmap DecodeAggregate(
         ref MqDecoder mq,
         SymbolDictionaryParameters p,
-        Jbig2Bitmap[] inputSymbols,
-        List<Jbig2Bitmap> newSymbols,
+        Jbig2PackedBitmap[] inputSymbols,
+        List<Jbig2PackedBitmap> newSymbols,
         int width,
         int height,
         int codeLength,
@@ -158,7 +160,8 @@ internal static class SymbolDictionaryDecoder
         scoped Span<byte> idContexts,
         scoped Span<byte> refinementContexts,
         scoped ReadOnlySpan<sbyte> refinementAt,
-        Jbig2PixelBudget budget)
+        Jbig2PixelBudget budget,
+        Jbig2RowScratch scratch)
     {
         var instances = ai.Decode(ref mq);
         if (instances == ArithIntDecoder.OutOfBand || instances < 1)
@@ -167,11 +170,11 @@ internal static class SymbolDictionaryDecoder
         // The alphabet visible to this symbol: imports, then the siblings decoded
         // so far. T.88 sizes it by the *declared* total, so the tail is blank and
         // naming it is a malformed stream rather than a crash.
-        var alphabet = new Jbig2Bitmap[inputSymbols.Length + p.NewSymbols];
+        var alphabet = new Jbig2PackedBitmap[inputSymbols.Length + p.NewSymbols];
         inputSymbols.CopyTo(alphabet, 0);
         newSymbols.CopyTo(alphabet, inputSymbols.Length);
         for (var i = inputSymbols.Length + newSymbols.Count; i < alphabet.Length; i++)
-            alphabet[i] = Jbig2Bitmap.Empty;
+            alphabet[i] = Jbig2PackedBitmap.Empty;
 
         if (instances == 1)
         {
@@ -184,7 +187,7 @@ internal static class SymbolDictionaryDecoder
 
             return RefinementRegionDecoder.Decode(
                 ref mq, refinementContexts, width, height, p.RefinementTemplate,
-                alphabet[id], rdx, rdy, typicalPrediction: false, refinementAt, budget);
+                alphabet[id], rdx, rdy, typicalPrediction: false, refinementAt, budget, scratch);
         }
 
         // §6.5.8.2.1: more than one instance means the symbol is literally a small
@@ -203,7 +206,7 @@ internal static class SymbolDictionaryDecoder
             RefinementTemplate: p.RefinementTemplate);
 
         return TextRegionDecoder.Decode(
-            ref mq, parameters, alphabet, fields, idContexts, refinementContexts, refinementAt, budget);
+            ref mq, parameters, alphabet, fields, idContexts, refinementContexts, refinementAt, budget, scratch);
     }
 
     /// <summary>
@@ -211,15 +214,15 @@ internal static class SymbolDictionaryDecoder
     /// "skip this many" and "export this many" over the imports followed by the
     /// new symbols.
     /// </summary>
-    private static Jbig2Bitmap[] SelectExported(
+    private static Jbig2PackedBitmap[] SelectExported(
         ref MqDecoder mq,
         ArithIntDecoder ex,
-        Jbig2Bitmap[] inputSymbols,
-        List<Jbig2Bitmap> newSymbols,
+        Jbig2PackedBitmap[] inputSymbols,
+        List<Jbig2PackedBitmap> newSymbols,
         int expected)
     {
         var total = inputSymbols.Length + newSymbols.Count;
-        var exported = new List<Jbig2Bitmap>(expected);
+        var exported = new List<Jbig2PackedBitmap>(expected);
         var index = 0;
         var exporting = false;
 

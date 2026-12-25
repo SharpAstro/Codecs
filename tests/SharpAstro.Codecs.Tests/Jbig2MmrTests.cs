@@ -306,6 +306,6 @@ public sealed class Jbig2MmrTests
                 bytes[i >> 3] |= (byte)(0x80 >> (i & 7));
 
         var bitmap = MmrDecoder.Decode(bytes, width, height, Jbig2PixelBudget.Unmetered());
-        return Jbig2StreamBuilder.ToRows(width, height, bitmap.Data);
+        return Jbig2StreamBuilder.ToRows(width, height, bitmap.ToBytes());
     }
 }

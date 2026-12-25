@@ -19,6 +19,16 @@ Jbig2Image page = Jbig2Decoder.Decode(embedded, globals, width, height);
 ReadOnlySpan<byte> bits = page.Bits;   // one byte per pixel, 1 = black
 byte[] gray = page.ToGray8();          // black 0, white 255
 
+// The page is held at one bit a pixel; Bits and ToGray8 make a byte-a-pixel copy of all of it. To draw a large page
+// without one, take it a band of rows at a time (CopyRows gives the same bands as 0 and 1).
+var band = new byte[page.Width * 64];
+for (var y = 0; y < page.Height; y += 64)
+{
+    var rows = Math.Min(64, page.Height - y);
+    page.CopyRowsToGray8(y, rows, band);
+    DrawBand(y, rows, band);   // your drawing code; rows are page.Width bytes, tightly packed
+}
+
 // A standalone .jb2 file carries its own signature and size.
 Jbig2Image file = Jbig2Decoder.DecodeFile(File.ReadAllBytes("scan.jb2"));
 ```

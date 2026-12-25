@@ -22,7 +22,7 @@ namespace SharpAstro.Jbig2;
 /// Fidelity mapping: bilevel expands to 1-channel <see cref="SampleFormat.UInt8"/>
 /// grey, black 0 / white 255. There is no 1-bit sample format, and a consumer that
 /// wants the raw bits (an <c>ImageMask</c>, say) should read
-/// <see cref="Jbig2Image.Bits"/> rather than go through the facade.
+/// <see cref="Jbig2Image.CopyRows"/> or <see cref="Jbig2Image.Bits"/> rather than go through the facade.
 /// </para>
 /// </summary>
 public sealed class Jbig2ImageDecoder : IImageDecoder
@@ -72,12 +72,17 @@ public sealed class Jbig2ImageDecoder : IImageDecoder
             var page = Jbig2Decoder.DecodeFile(data);
             if (rgbaDestination.Length < (long)page.Width * page.Height * 4) return false;
 
-            var bits = page.Bits;
-            for (int i = 0, d = 0; i < bits.Length; i++, d += 4)
+            // A row of grey at a time, so the page is never held a byte a pixel.
+            var row = new byte[page.Width];
+            for (int y = 0, d = 0; y < page.Height; y++)
             {
-                var v = bits[i] != 0 ? (byte)0 : (byte)255;
-                rgbaDestination[d] = rgbaDestination[d + 1] = rgbaDestination[d + 2] = v;
-                rgbaDestination[d + 3] = 255;
+                page.CopyRowsToGray8(y, 1, row);
+                foreach (var v in row)
+                {
+                    rgbaDestination[d] = rgbaDestination[d + 1] = rgbaDestination[d + 2] = v;
+                    rgbaDestination[d + 3] = 255;
+                    d += 4;
+                }
             }
 
             return true;
@@ -99,7 +104,7 @@ public sealed class Jbig2ImageDecoder : IImageDecoder
     /// contract break the facade cannot paper over —
     /// <c>ImageCodecs.TryDecode</c> delegates here without a catch of its own.
     /// <see cref="Jbig2Limits"/> should now make both unreachable from geometry, so
-    /// this is the belt to that braces: a 256 MiB bitmap can still fail to allocate
+    /// this is the belt to that braces: a 256 MiB grey raster can still fail to allocate
     /// on a small device, and <c>false</c> is the honest answer there too.
     /// </para>
     /// </summary>

@@ -94,6 +94,16 @@ using SharpAstro.Jbig2;
 var page = Jbig2Decoder.Decode(embedded, globals, width, height);
 var bits = page.Bits;        // one byte per pixel, 1 = black (T.88 polarity)
 var gray = page.ToGray8();   // ...or the 8-bit projection, black 0 / white 255
+
+// Both hold the whole page at a byte a pixel. The page itself is held at one bit a pixel, so a large one
+// is better drawn a band of rows at a time (CopyRows gives the same bands as 0 and 1).
+var band = new byte[page.Width * 64];
+for (var y = 0; y < page.Height; y += 64)
+{
+    var rows = Math.Min(64, page.Height - y);
+    page.CopyRowsToGray8(y, rows, band);
+    DrawBand(y, rows, band);   // your drawing code; rows are page.Width bytes, tightly packed
+}
 ```
 
 Standalone `.jb2` files do have a signature, and decode through the facade like anything else —
