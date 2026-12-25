@@ -36,6 +36,14 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg2000-rows-report --file=a.jp2 --all
+        // (see Jpeg2000RowsReport)
+        if (args.Length > 0 && args[0] == "--jpeg2000-rows-report")
+        {
+            Environment.Exit(Jpeg2000RowsReport.Run(args));
+            return;
+        }
+
         // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --heif-report [--runs=N]
         if (args.Length > 0 && args[0] == "--heif-report")
         {
