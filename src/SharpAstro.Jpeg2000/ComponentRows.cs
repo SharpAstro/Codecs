@@ -66,7 +66,7 @@ internal sealed class ComponentRows<T> where T : unmanaged
     /// <summary>Rows handed out so far.</summary>
     public int RowsGiven { get; private set; }
 
-    /// <summary>The bytes of the arrays held: the band windows, the levels' rings and their row scratch. Fixed at construction.</summary>
+    /// <summary>The bytes of the arrays held: the band windows, the levels' rings and the row scratch. Fixed at construction.</summary>
     public long HeldBytes { get; }
 
     /// <summary>The next row, valid until the call after.</summary>
@@ -88,14 +88,26 @@ internal static class ComponentRows
     public static ComponentRows<int> Reversible(TileComponent tile, int resolutions, BlockRowLoader load)
     {
         if (tile.Irreversible) throw new InvalidOperationException("JPEG 2000: integer rows of an irreversible tile-component.");
-        return Build<int>(tile, resolutions, load, static (bounds, below, source, hl, lh, hh) => new ReversibleLevel(bounds, below, source, hl, lh, hh));
+        return Build<int>(tile, resolutions, load, static width =>
+        {
+            // One pair for every level: a row's filter is done with it before the next one starts.
+            var extended = new int[width + 4];
+            var lifted = new int[width + 4];
+            return ((bounds, below, source, hl, lh, hh) => new ReversibleLevel(bounds, below, source, hl, lh, hh, extended, lifted),
+                (long)(extended.Length + lifted.Length) * 4);
+        });
     }
 
     /// <summary>The rows of a 9/7 tile-component at its first <paramref name="resolutions"/> resolution levels.</summary>
     public static ComponentRows<float> Irreversible(TileComponent tile, int resolutions, BlockRowLoader load)
     {
         if (!tile.Irreversible) throw new InvalidOperationException("JPEG 2000: float rows of a reversible tile-component.");
-        return Build<float>(tile, resolutions, load, static (bounds, below, source, hl, lh, hh) => new IrreversibleLevel(bounds, below, source, hl, lh, hh));
+        return Build<float>(tile, resolutions, load, static width =>
+        {
+            var scratch = new float[width + 2 * InverseWavelet.IrreversibleMargin];
+            return ((bounds, below, source, hl, lh, hh) => new IrreversibleLevel(bounds, below, source, hl, lh, hh, scratch),
+                (long)scratch.Length * 4);
+        });
     }
 
     /// <summary>
@@ -117,7 +129,12 @@ internal static class ComponentRows
     private delegate LevelRows<T> LevelFactory<T>(
         Rect bounds, Rect below, IRowSource<T> source, BandRows<T> hl, BandRows<T> lh, BandRows<T> hh) where T : unmanaged;
 
-    private static ComponentRows<T> Build<T>(TileComponent tile, int resolutions, BlockRowLoader load, LevelFactory<T> level)
+    /// <param name="levels">
+    /// Given the width of the widest level above the lowest, allocates the row filter's scratch they all share and returns
+    /// how to build a level with it, and its bytes.
+    /// </param>
+    private static ComponentRows<T> Build<T>(
+        TileComponent tile, int resolutions, BlockRowLoader load, Func<int, (LevelFactory<T> Level, long ScratchBytes)> levels)
         where T : unmanaged
     {
         if (resolutions < 1 || resolutions > tile.Resolutions.Length)
@@ -127,6 +144,15 @@ internal static class ComponentRows
         var lowest = new BandRows<T>(tile.Resolutions[0].Bands[0], load);
         IRowSource<T> source = lowest;
         var held = lowest.HeldBytes;
+
+        LevelFactory<T>? level = null;
+        if (resolutions > 1)
+        {
+            // Widths never fall from one level to the next, so the top level's scratch serves all of them.
+            var (factory, scratchBytes) = levels(tile.Resolutions[resolutions - 1].Bounds.Width);
+            level = factory;
+            held += scratchBytes;
+        }
 
         for (var r = 1; r < resolutions; r++)
         {
@@ -145,7 +171,7 @@ internal static class ComponentRows
                 throw new InvalidOperationException("JPEG 2000: a resolution level above the lowest is missing one of its HL, LH and HH bands.");
 
             var (high, low, both) = (new BandRows<T>(hl, load), new BandRows<T>(lh, load), new BandRows<T>(hh, load));
-            var next = level(tile.Resolutions[r].Bounds, tile.Resolutions[r - 1].Bounds, source, high, low, both);
+            var next = level!(tile.Resolutions[r].Bounds, tile.Resolutions[r - 1].Bounds, source, high, low, both);
             held += high.HeldBytes + low.HeldBytes + both.HeldBytes + next.HeldBytes;
             source = next;
         }
@@ -257,10 +283,8 @@ internal abstract class LevelRows<T> : IRowSource<T> where T : unmanaged
         Ring = new T[checked(_capacity * bounds.Width)];
     }
 
-    /// <summary>The ring and the row filter's scratch.</summary>
-    public long HeldBytes => (long)(Ring.Length + ScratchLength) * 4;
-
-    protected abstract int ScratchLength { get; }
+    /// <summary>The ring. The row filter's scratch is shared by the levels and counted once by their builder.</summary>
+    public long HeldBytes => (long)Ring.Length * 4;
 
     public (T[] Array, int Offset) Next()
     {
@@ -308,14 +332,14 @@ internal sealed class ReversibleLevel : LevelRows<int>
     private readonly int[] _extended;
     private readonly int[] _lifted;
 
-    public ReversibleLevel(Rect bounds, Rect below, IRowSource<int> source, BandRows<int> hl, BandRows<int> lh, BandRows<int> hh)
+    public ReversibleLevel(
+        Rect bounds, Rect below, IRowSource<int> source, BandRows<int> hl, BandRows<int> lh, BandRows<int> hh,
+        int[] extended, int[] lifted)
         : base(bounds, below, source, hl, lh, hh, lag: 3)
     {
-        _extended = new int[bounds.Width + 4];
-        _lifted = new int[bounds.Width + 4];
+        _extended = extended;
+        _lifted = lifted;
     }
-
-    protected override int ScratchLength => _extended.Length + _lifted.Length;
 
     protected override void FilterRow(int t, int[] low, int lowOffset, int[] high, int highOffset)
     {
@@ -355,13 +379,13 @@ internal sealed class IrreversibleLevel : LevelRows<float>
 {
     private readonly float[] _scratch;
 
-    public IrreversibleLevel(Rect bounds, Rect below, IRowSource<float> source, BandRows<float> hl, BandRows<float> lh, BandRows<float> hh)
+    public IrreversibleLevel(
+        Rect bounds, Rect below, IRowSource<float> source, BandRows<float> hl, BandRows<float> lh, BandRows<float> hh,
+        float[] scratch)
         : base(bounds, below, source, hl, lh, hh, lag: 5)
     {
-        _scratch = new float[bounds.Width + 2 * InverseWavelet.IrreversibleMargin];
+        _scratch = scratch;
     }
-
-    protected override int ScratchLength => _scratch.Length;
 
     protected override void FilterRow(int t, float[] low, int lowOffset, float[] high, int highOffset) =>
         InverseWavelet.FilterRowVector97(

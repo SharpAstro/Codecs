@@ -208,6 +208,76 @@ public sealed class Jpeg2000RowReaderTests
         reader.NextRow.ShouldBe(256 * 4);
     }
 
+    /// <summary>
+    /// A very wide image one row high: everything the reader holds is bounded by the image, not by a fixed number of
+    /// rows of its width. Every packet is empty, so every sample is the level shift's middle grey.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(5, 3)]
+    public void AVeryWideImageOneRowHigh_IsOpenedInProportionToItsSamples(int levels, int components)
+    {
+        const int width = 1 << 20;
+        var data = EmptyOneRow(width, levels, components);
+        var expected = Jpeg2000Decoder.Decode(data).Samples;
+
+        var allocated = AllocationReadings.Least(() => Jpeg2000RowReader.Open(data).Dispose());
+        allocated.ShouldBeLessThan(28L * width * components);
+
+        using var reader = Jpeg2000RowReader.Open(data);
+        var read = new ushort[width * components];
+        reader.ReadRows(read).ShouldBe(1);
+        read.ShouldEqualSamples(expected);
+    }
+
+    /// <summary>A raw 5/3 codestream, 8-bit, one row high, code-blocks of 1024 x 4, with every packet empty.</summary>
+    private static byte[] EmptyOneRow(int width, int levels, int components)
+    {
+        var data = new List<byte> { 0xFF, 0x4F };
+
+        var siz = new List<byte>();
+        Int16(siz, 0);
+        foreach (var value in new[] { width, 1, 0, 0, width, 1, 0, 0 }) Int32(siz, value);
+        Int16(siz, components);
+        for (var c = 0; c < components; c++) siz.AddRange([7, 1, 1]);
+        Segment(data, 0x51, siz);
+
+        // LRCP, one layer, no component transform; the levels, code-blocks of 2^10 x 2^2, no style, the 5/3.
+        Segment(data, 0x52, [0, 0, 0, 1, 0, (byte)levels, 8, 0, 0, 1]);
+
+        // No quantization, two guard bits, and an exponent for every subband.
+        var qcd = new List<byte> { 0x40 };
+        for (var b = 0; b < 3 * levels + 1; b++) qcd.Add(8 << 3);
+        Segment(data, 0x5C, qcd);
+
+        // One tile-part: its header, SOD and a zero bit (an empty packet) for each resolution of each component.
+        var packets = (levels + 1) * components;
+        var sot = new List<byte>();
+        Int16(sot, 0);
+        Int32(sot, 14 + packets);
+        sot.AddRange([0, 1]);
+        Segment(data, 0x90, sot);
+        data.AddRange([0xFF, 0x93]);
+        data.AddRange(new byte[packets]);
+        data.AddRange([0xFF, 0xD9]);
+        return [.. data];
+
+        static void Int16(List<byte> to, int value) => to.AddRange([(byte)(value >> 8), (byte)value]);
+
+        static void Int32(List<byte> to, int value)
+        {
+            Int16(to, value >> 16);
+            Int16(to, value);
+        }
+
+        static void Segment(List<byte> to, byte marker, List<byte> body)
+        {
+            to.AddRange([0xFF, marker]);
+            Int16(to, body.Count + 2);
+            to.AddRange(body);
+        }
+    }
+
     // ============================================================ what Decode refuses
 
     /// <summary>

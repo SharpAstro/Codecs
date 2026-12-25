@@ -61,6 +61,8 @@ var again = Jpeg2000Decoder.DecodeRgba8(jp2, reduce: 1, scratch);
 scratch.Release();
 ```
 
+`ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.
+
 ## Reading a few rows at a time
 
 `Jpeg2000RowReader` goes down an image in order and holds memory that follows the width, not the height. The rows are
@@ -78,7 +80,5 @@ if (reader.CanReadRgba8)
         Upload(band.AsSpan(0, rows * reader.Width * 4), reader.NextRow - rows);
 }
 ```
-
-`ReadInfo` reads the header alone. [SharpAstro.Codecs](https://www.nuget.org/packages/SharpAstro.Codecs) decodes grey and RGB JPEG 2000 too.
 
 Pure managed, AOT compatible, `net10.0`, released in lockstep with the other SharpAstro codecs. Public domain ([Unlicense](https://github.com/SharpAstro/Codecs/blob/master/UNLICENSE)). What each codec does and does not support is in [CODECS.md](https://github.com/SharpAstro/Codecs/blob/master/CODECS.md); more in the [Codecs repository](https://github.com/SharpAstro/Codecs).
