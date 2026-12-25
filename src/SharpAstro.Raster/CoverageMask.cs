@@ -105,7 +105,10 @@ public sealed class CoverageMask
     /// <para>The mask must be empty. <see cref="FlushTo"/> empties it, with a fully transparent colour too. It is
     /// refused rather than cleared, because an operation that vanished would go unnoticed.</para>
     /// <para>It works on a mask over an array of the caller's as well: the window stays where it is in the array, and
-    /// only the row numbers change.</para>
+    /// only the row numbers change. Such a mask, though, stays non-empty after a fill when its coverage is only read
+    /// through <see cref="Row"/>, so moving it then throws. Only <see cref="FlushTo"/> empties it (a fully transparent
+    /// colour leaves the image untouched), and that clears what the fill touched in the array too. A caller that wants to
+    /// keep those values makes a new mask over the array instead, which allocates no coverage.</para>
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="top"/> is negative or above <c>int.MaxValue - Height</c>.
