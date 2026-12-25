@@ -265,10 +265,22 @@ public sealed class TiffWriterParallelTests
             return noise;
         }).ToArray();
         var held = new HeldCompressions(inlineBelow: 16);
-
-        await using var writer = TiffWriter.Create(new DiscardingStream());
-        await writer.AddPageAsync(new SliceSource(shared, filler),
+        Task AddFillerAsync(TiffWriter to) => to.AddPageAsync(new SliceSource(shared, filler),
             new TiffPageOptions { Compression = TiffCompression.Uncompressed }, Token);
+
+        // What one segment at a time leaves in the stream when it refuses the same page.
+        var sequential = new DiscardingStream();
+        await using (var one = TiffWriter.Create(sequential))
+        {
+            await AddFillerAsync(one);
+            one.SegmentsAtOnce = 1;
+            await Should.ThrowAsync<InvalidOperationException>(
+                () => one.AddPageAsync(new ArraySource(segments, options), options, Token));
+        }
+
+        var stream = new DiscardingStream();
+        await using var writer = TiffWriter.Create(stream);
+        await AddFillerAsync(writer);
         writer.SegmentsAtOnce = 4;
         writer.RunCompression = held.Run;
 
@@ -280,6 +292,13 @@ public sealed class TiffWriterParallelTests
         thrown.Message.ShouldStartWith("A strip");
         thrown.Message.ShouldContain("4 GiB");
         held.Ended.ShouldBe(held.Started);
+        stream.Length.ShouldBe(sequential.Length, "the strips before the refused one stay in the file");
+
+        // The writer takes the next page, in the few thousand bytes that are left.
+        byte[][] small = [new byte[100], new byte[100]];
+        await writer.AddPageAsync(new ArraySource(small, options), options, Token);
+        stream.Length.ShouldBeGreaterThan(sequential.Length);
+        stream.Length.ShouldBeLessThanOrEqualTo(uint.MaxValue);
     }
 
     [Fact]
