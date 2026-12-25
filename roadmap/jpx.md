@@ -585,17 +585,19 @@ medians; i7-10700, Windows 11 x64, .NET 10, 4 logical processors, run as a pilot
 
 | mode | reduce | CPU s | wall s | peak working set MiB |
 |---|---|---|---|---|
-| whole | 0 | 2.39 | 2.33 | 714 |
-| whole-rgba | 0 | 2.20 | 2.15 | 640 |
-| rows512 | 0 | 2.22 | 2.10 | 85 |
-| rows512-rgba | 0 | 2.11 | 2.00 | 78 |
-| whole | 1 | 0.97 | 0.93 | 213 |
-| whole-rgba | 1 | 0.94 | 0.88 | 195 |
-| rows512 | 1 | 0.94 | 0.83 | 66 |
-| rows512-rgba | 1 | 0.91 | 0.80 | 62 |
+| whole | 0 | 2.25 | 2.18 | 714 |
+| whole-rgba | 0 | 2.11 | 2.07 | 639 |
+| rows512 | 0 | 2.19 | 2.09 | 84 |
+| rows512-rgba | 0 | 2.08 | 1.96 | 77 |
+| whole | 1 | 1.00 | 0.93 | 212 |
+| whole-rgba | 1 | 0.92 | 0.86 | 194 |
+| rows512 | 1 | 0.94 | 0.81 | 64 |
+| rows512-rgba | 1 | 0.91 | 0.81 | 61 |
 
-The issue's bounds were a peak under 220 MiB and at most 1.2 times the CPU of a whole decode; full size reads 85 MiB and 0.93 times (RGBA 0.96).
+The issue's bounds were a peak under 220 MiB and at most 1.2 times the CPU of a whole decode; full size reads 84 MiB and 0.97 times (RGBA 0.99).
 `--mode=verify` found every row equal to `Decode`'s and `DecodeRgba8`'s at reduce 0 and 1.
 
-**What was tried and dropped:** nothing at measurement. The reader met both bounds as first written, so it was not changed. It runs on one
-thread. One false lead: with 9 warm runs the whole decode at reduce 2 read 1.4 ms slower than the build before; with 31 it did not.
+**What was tried and dropped:** nothing at measurement. The reader met both bounds as first written. Review then found that the strips were
+eight rows high however low the image was, so a very wide image a row high cost several times a whole decode; they are now no taller than
+the image, and the row filters' scratch is one a component. The table is of the reader after that change. It runs on one thread.
+One false lead: with 9 warm runs the whole decode at reduce 2 read 1.4 ms slower than the build before; with 31 it did not.
