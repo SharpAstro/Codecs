@@ -1,0 +1,307 @@
+using SharpAstro.Jpeg2000;
+using Shouldly;
+
+namespace SharpAstro.Codecs.Tests;
+
+/// <summary>
+/// <see cref="Jpeg2000RowReader"/> hands out an image a few rows at a time, and its contract is that the rows are
+/// <see cref="Jpeg2000Decoder.Decode(ReadOnlySpan{byte}, int)"/>'s, and
+/// <see cref="Jpeg2000Decoder.DecodeRgba8(ReadOnlySpan{byte}, int)"/>'s where that takes the image, however they are cut.
+/// The expected side is always the whole decode.
+/// </summary>
+public sealed class Jpeg2000RowReaderTests
+{
+    /// <summary>Rows per call, used in turn: one, a few, a band, more than any image has, and uneven ones.</summary>
+    private static readonly int[][] Batches = [[1], [7], [64], [int.MaxValue], [1, 5, 2, 17, 64, 3]];
+
+    public static IEnumerable<TheoryDataRow<string, string>> FixtureFiles() =>
+        Jpeg2000FixtureFiles.In("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw")
+            .Select(file => new TheoryDataRow<string, string>(file.Folder, file.Name));
+
+    private static byte[] File(string folder, string name) =>
+        System.IO.File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", folder, name));
+
+    // ============================================================ exact rows
+
+    [Theory]
+    [MemberData(nameof(FixtureFiles))]
+    public void EveryFixture_RowsAreThoseOfTheWholeDecode_AtEveryReduction(string folder, string name) =>
+        ShouldReadAsDecode(File(folder, name), name);
+
+    /// <summary>The large scan, which the fixture walks leave out.</summary>
+    [Fact]
+    public void TheLargeScan_RowsAreThoseOfTheWholeDecode_AtEveryReduction() =>
+        ShouldReadAsDecode(File("jpeg2000-lossy", Jpeg2000FixtureFiles.LargeScan), Jpeg2000FixtureFiles.LargeScan);
+
+    private static void ShouldReadAsDecode(byte[] data, string name)
+    {
+        var levels = Jpeg2000Decoder.ReadInfo(data).DecompositionLevels;
+
+        // One past the levels there are: the reduction is clamped as Decode clamps it.
+        for (var reduce = 0; reduce <= levels + 1; reduce++)
+        {
+            var expected = Jpeg2000Decoder.Decode(data, reduce);
+            var rgba = Jpeg2000Decoder.DecodeRgba8(data, reduce);
+            foreach (var batches in Batches)
+            {
+                var what = $"{name} reduce {reduce} batches {string.Join('/', batches)}";
+                using (var reader = Jpeg2000RowReader.Open(data, reduce))
+                {
+                    (reader.Width, reader.Height, reader.Components, reader.BitDepth)
+                        .ShouldBe((expected.Width, expected.Height, expected.Components, expected.BitDepth), what);
+                    reader.Colour.ShouldBe(expected.Colour, what);
+                    reader.CanReadRgba8.ShouldBe(rgba is not null, what);
+                    Read(reader, batches, _ => false, expected, rgba, what);
+                }
+
+                if (rgba is null) continue;
+
+                using (var reader = Jpeg2000RowReader.Open(data, reduce))
+                    Read(reader, batches, _ => true, expected, rgba, what + " RGBA");
+                using (var reader = Jpeg2000RowReader.Open(data, reduce))
+                    Read(reader, batches, call => (call & 1) != 0, expected, rgba, what + " alternating");
+            }
+        }
+    }
+
+    /// <summary>A few values past the last row, fewer than a row, so that no further row fits in them.</summary>
+    private static int Spare(int stride) => Math.Clamp(stride - 1, 0, 3);
+
+    /// <summary>
+    /// Reads to the end, each call with a buffer of the next batch's rows and spare values no call may write, as
+    /// samples or as RGBA as <paramref name="asRgba"/> says of the call's number.
+    /// </summary>
+    private static void Read(
+        Jpeg2000RowReader reader, int[] batches, Func<int, bool> asRgba, Jpeg2000Image expected, Jpeg2000Rgba8? rgba,
+        string what)
+    {
+        var calls = 0;
+        while (true)
+        {
+            var batch = Math.Min(batches[calls % batches.Length], Math.Max(1, reader.Height));
+            var before = reader.NextRow;
+            var wanted = Math.Min(batch, reader.Height - before);
+            var context = $"{what} row {before}";
+            int got;
+            if (asRgba(calls))
+            {
+                var stride = reader.Width * 4;
+                var buffer = new byte[batch * stride + Spare(stride)];
+                Array.Fill(buffer, (byte)0xAB);
+                got = reader.ReadRowsRgba8(buffer);
+                got.ShouldBe(wanted, context);
+                buffer.AsSpan(got * stride).IndexOfAnyExcept((byte)0xAB).ShouldBe(-1, context + ": wrote past its rows");
+                buffer.AsSpan(0, got * stride).ToArray()
+                    .ShouldEqualSamples(rgba!.Rgba.AsSpan(before * stride, got * stride).ToArray(), context);
+            }
+            else
+            {
+                var stride = reader.Width * reader.Components;
+                var buffer = new ushort[batch * stride + Spare(stride)];
+                Array.Fill(buffer, (ushort)0xABCD);
+                got = reader.ReadRows(buffer);
+                got.ShouldBe(wanted, context);
+                buffer.AsSpan(got * stride).IndexOfAnyExcept((ushort)0xABCD).ShouldBe(-1, context + ": wrote past its rows");
+                buffer.AsSpan(0, got * stride).ToArray()
+                    .ShouldEqualSamples(expected.Samples.AsSpan(before * stride, got * stride).ToArray(), context);
+            }
+
+            reader.NextRow.ShouldBe(before + got, context);
+            if (got == 0) break;
+            (++calls).ShouldBeLessThan(100_000, what + ": the reader never ended");
+        }
+
+        reader.NextRow.ShouldBe(reader.Height, what);
+        reader.ReadRows([]).ShouldBe(0, what + ": at the end any buffer gives 0");
+    }
+
+    // ============================================================ the arguments and the lifetime
+
+    [Fact]
+    public void BadArgumentsAndShortBuffers_AreRefused()
+    {
+        var data = File("jpeg2000", "cblk4-struct64.j2k");
+        Should.Throw<ArgumentOutOfRangeException>(() => Jpeg2000RowReader.Open(data, -1));
+        Should.Throw<InvalidDataException>(() => Jpeg2000RowReader.Open(new byte[] { 1, 2, 3 }));
+
+        using var reader = Jpeg2000RowReader.Open(data);
+        var row = reader.Width * reader.Components;
+        Should.Throw<ArgumentException>(() => reader.ReadRows(new ushort[row - 1])).ParamName.ShouldBe("destination");
+        Should.Throw<ArgumentException>(() => reader.ReadRows([]));
+        Should.Throw<ArgumentException>(() => reader.ReadRowsRgba8(new byte[reader.Width * 4 - 1]));
+
+        // Refusing a buffer is not a failure of the stream.
+        reader.NextRow.ShouldBe(0);
+        reader.ReadRows(new ushort[row]).ShouldBe(1);
+    }
+
+    [Fact]
+    public void AnImageDecodeRgba8DoesNotTake_HasNoRgbaRows()
+    {
+        var data = File("jpeg2000-raw", "cmyk64-97.j2k");
+        Jpeg2000Decoder.DecodeRgba8(data, 0).ShouldBeNull();
+
+        using var reader = Jpeg2000RowReader.Open(data);
+        reader.CanReadRgba8.ShouldBeFalse();
+        Should.Throw<InvalidOperationException>(() => reader.ReadRowsRgba8(new byte[reader.Width * 4]));
+        reader.ReadRows(new ushort[reader.Width * reader.Components]).ShouldBe(1);
+    }
+
+    [Fact]
+    public void ADisposedReader_Throws_AndDisposesTwice()
+    {
+        var reader = Jpeg2000RowReader.Open(File("jpeg2000", "cblk4-struct64.j2k"));
+        reader.ReadRows(new ushort[reader.Width * reader.Components * 5]).ShouldBe(5);
+        reader.Dispose();
+        reader.Dispose();
+        Should.Throw<ObjectDisposedException>(() => reader.ReadRows(new ushort[reader.Width * reader.Components]));
+        Should.Throw<ObjectDisposedException>(() => reader.ReadRowsRgba8(new byte[reader.Width * 4]));
+    }
+
+    // ============================================================ what it costs, by count
+
+    [Theory]
+    [InlineData("jpeg2000", "cblk4-struct64.j2k")]
+    [InlineData("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2")]
+    public void Open_DecodesNoCodeBlock_AndTheFirstRowsNotAll(string folder, string name)
+    {
+        using var reader = Jpeg2000RowReader.Open(File(folder, name));
+        reader.BlocksDecoded.ShouldBe(0);
+
+        var row = new ushort[reader.Width * reader.Components];
+        reader.ReadRows(row).ShouldBe(1);
+        var first = reader.BlocksDecoded;
+        first.ShouldBeGreaterThan(0);
+
+        while (reader.ReadRows(row) > 0)
+        {
+        }
+
+        reader.BlocksDecoded.ShouldBeGreaterThan(first);
+    }
+
+    /// <summary>
+    /// The 2455 x 4076 Internet Archive scan in bands of 256 rows: under a quarter of what a whole decode allocates, and
+    /// a call after the first next to nothing. The band is the caller's buffer and is allocated beforehand.
+    /// </summary>
+    [Fact]
+    public void TheLargeScanInBands_AllocatesAFractionOfTheWholeDecode()
+    {
+        var data = File("jpeg2000-lossy", Jpeg2000FixtureFiles.LargeScan);
+        var info = Jpeg2000Decoder.ReadInfo(data);
+        var band = new ushort[info.Width * info.Components * 256];
+
+        var whole = AllocationReadings.Least(() => Jpeg2000Decoder.Decode(data));
+        var inBands = AllocationReadings.Least(() =>
+        {
+            using var all = Jpeg2000RowReader.Open(data);
+            while (all.ReadRows(band) > 0)
+            {
+            }
+        });
+        inBands.ShouldBeLessThan(whole / 4, $"in bands {inBands:N0} bytes, whole {whole:N0}");
+
+        using var reader = Jpeg2000RowReader.Open(data);
+        reader.ReadRows(band).ShouldBe(256);
+        var later = AllocationReadings.Least(() => reader.ReadRows(band));
+        later.ShouldBeLessThan(1024);
+        reader.NextRow.ShouldBe(256 * 4);
+    }
+
+    // ============================================================ what Decode refuses
+
+    /// <summary>
+    /// What the whole decode gives, as samples and as RGBA (empty when it takes no RGBA), or the type of what it throws.
+    /// </summary>
+    private static (ushort[]? Samples, byte[]? Rgba, Type? Refused) Whole(byte[] data)
+    {
+        try
+        {
+            return (Jpeg2000Decoder.Decode(data).Samples, Jpeg2000Decoder.DecodeRgba8(data, 0)?.Rgba ?? [], null);
+        }
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException)
+        {
+            return (null, null, e.GetType());
+        }
+    }
+
+    /// <summary>The reader against <see cref="Whole"/>. Whatever is refused is refused by Open.</summary>
+    private static void ShouldBehaveAsDecode(byte[] data, string what)
+    {
+        var (samples, rgba, refused) = Whole(data);
+        Jpeg2000RowReader reader;
+        try
+        {
+            reader = Jpeg2000RowReader.Open(data);
+        }
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException)
+        {
+            e.GetType().ShouldBe(refused, $"{what}: Open refused with {e.Message}");
+            return;
+        }
+
+        using (reader)
+        {
+            refused.ShouldBeNull($"{what}: Decode refuses this and Open did not");
+            var read = new ushort[reader.Width * reader.Components * reader.Height];
+            if (read.Length > 0) reader.ReadRows(read).ShouldBe(reader.Height, what);
+            read.ShouldEqualSamples(samples!, what);
+
+            reader.CanReadRgba8.ShouldBe(rgba!.Length > 0 || read.Length == 0, what);
+            if (rgba.Length == 0) return;
+
+            using var again = Jpeg2000RowReader.Open(data);
+            var pixels = new byte[again.Width * 4 * again.Height];
+            again.ReadRowsRgba8(pixels).ShouldBe(again.Height, what);
+            pixels.ShouldEqualSamples(rgba, what);
+        }
+    }
+
+    [Theory]
+    [InlineData("dwt5-struct64")]
+    [InlineData("cblk4-struct64")]
+    [InlineData("odd37x23")]
+    [InlineData("flat64")]
+    public void SingleByteMutations_BehaveAsDecode(string name)
+    {
+        var original = Jpeg2000ResourceLimitTests.Fixture(name);
+        for (var offset = 0; offset < original.Length; offset += 7)
+        {
+            foreach (var xor in new byte[] { 0x01, 0x80, 0xFF })
+            {
+                var mutated = (byte[])original.Clone();
+                mutated[offset] ^= xor;
+                ShouldBehaveAsDecode(mutated, $"{name} byte {offset} xor {xor:X2}");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("jpeg2000", "cblk4-struct64.j2k")]
+    [InlineData("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2")]
+    public void TruncatedStreams_BehaveAsDecode(string folder, string name)
+    {
+        var data = File(folder, name);
+        for (var tenth = 0; tenth <= 9; tenth++)
+            ShouldBehaveAsDecode(data[..(data.Length * tenth / 10)], $"{name} cut at {tenth * 10}%");
+    }
+
+    [Theory]
+    [InlineData(65536u, 65536u)]
+    [InlineData(46341u, 46341u)]
+    [InlineData(1u, 2147483647u)]
+    [InlineData(2147483647u, 1u)]
+    [InlineData(0x80000000u, 64u)]
+    [InlineData(64u, 0x80000000u)]
+    [InlineData(0xFFFFFFFFu, 0xFFFFFFFFu)]
+    public void AHeaderBomb_IsRefusedByOpen_HavingAllocatedLittle(uint width, uint height)
+    {
+        var hostile = Jpeg2000ResourceLimitTests.WithDeclaredSize("dwt5-struct64", width, height);
+        var expected = Should.Throw<Exception>(() => Jpeg2000Decoder.Decode(hostile)).GetType();
+
+        var allocated = AllocationReadings.Least(() =>
+            Should.Throw<Exception>(() => Jpeg2000RowReader.Open(hostile)).GetType().ShouldBe(expected));
+
+        allocated.ShouldBeLessThan(1 << 20);
+    }
+}

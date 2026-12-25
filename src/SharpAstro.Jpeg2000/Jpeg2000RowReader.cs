@@ -82,6 +82,9 @@ public sealed class Jpeg2000RowReader : IDisposable
     /// </summary>
     public bool CanReadRgba8 { get; }
 
+    /// <summary>Code-blocks decoded so far; tests read it.</summary>
+    internal int BlocksDecoded => _engine?.Tier1.BlocksDecoded ?? 0;
+
     /// <summary>
     /// Writes the next rows as samples, as many whole rows as fit at <c>Width * Components</c> samples each, interleaved
     /// as <see cref="Jpeg2000Image.Samples"/> is, and returns how many it wrote (0 once the image ends). Nothing past them
@@ -208,8 +211,8 @@ public sealed class Jpeg2000RowReader : IDisposable
             Integers = new int[count][];
             Reals = new float[count][];
 
-            var tier1 = new Tier1BlockRows(setup.TilePart, new BlockState());
-            BlockRowLoader load = tier1.Load;
+            Tier1 = new Tier1BlockRows(setup.TilePart, new BlockState());
+            BlockRowLoader load = Tier1.Load;
             var strip = checked(width * StripRows);
             for (var c = 0; c < count; c++)
             {
@@ -229,6 +232,9 @@ public sealed class Jpeg2000RowReader : IDisposable
             // The transform's three components share one wavelet, which the reader of the headers has checked.
             Irreversible = setup.Components[0].Irreversible;
         }
+
+        /// <summary>The tier-1 the components' rows decode with.</summary>
+        public Tier1BlockRows Tier1 { get; }
 
         /// <summary>Each reversible component's strip, null for an irreversible one.</summary>
         public int[]?[] Integers { get; }
