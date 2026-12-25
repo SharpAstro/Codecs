@@ -6,7 +6,8 @@ namespace SharpAstro.Jpeg;
 /// sink that owns the final destination (<see cref="JpegDestinationSink"/>) costs no copy, and a sink that
 /// reduces rows as they arrive (a box filter, a region crop) never needs a full-height buffer.
 ///
-/// <para>Rows arrive in increasing order from 0 and each is <c>width * 4</c> bytes. The engine may have to
+/// <para>Rows arrive in increasing order from 0 (a region's from its first) and each is <c>width * 4</c> bytes.
+/// They may arrive over several calls (<see cref="JpegRowDecoder"/>). The engine may have to
 /// start over: a baseline stream that carries a further scan after the one it streamed, or a colour marker
 /// that only turns up after the scan, cannot be decoded a few rows at a time and falls back to whole planes.
 /// Delivery then begins again at row 0, and every row is overwritten. A sink that accumulates across rows

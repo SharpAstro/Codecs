@@ -86,6 +86,42 @@ IDCT from them in `Finish`. `JpegCore.Run` owns the lifetime. Things that are no
   in it); line buffers and progressive coefficients are not. `Run` returns it; the public API discards it.
   `EntropyUnits` / `TransformedUnits` count MCU rows entropy-decoded and IDCT'd; the region cost tests read them.
 
+**`JpegRowDecoder` is the same engine stopped at a row, not a third one** (issue #141, internal). `DecodeBody` takes a
+row limit and returns `Paused` with everything but the data span in `JpegCore.State`, a plain struct the decoder keeps and
+puts back into a new core; `Stage` says which loop goes on (marker loop, streamed scan, zero units after an early end,
+progressive IDCT, the last rows). The one-shot calls are this with the limit at the last row. Every unit loop calls `Drain`
+before it begins a unit, so `StripMargin` stays 2 and unasked rows wait as samples; the marker loop after the scan runs only
+in the call that delivers the last row, so its errors and its restart (rows from 0 again) happen there. A mutable field
+outside `State` is lost between calls, with two exceptions: the per-call `_limit`, and the bit readers' five
+(`_pos`, `_codeBuffer`, `_codeBits`, `_marker`, `_noMore`), which are fields of `JpegCore` itself because through the
+nested struct the one-shot baseline decode was about 7% slower. `Save()` copies those five into `State` and the
+constructor that goes on from one copies them back; a new field of that kind goes through both. `JpegResumedDecodeTests`
+compares batched decodes with `Decode` over the region tests' layouts and kinds, and the stats prove no unit is decoded twice.
+
+**`JpegRowReader` (public, 4.12) is that decoder with a region of full height** (narrowed in columns when a range is
+given) and one rule the one-shot calls do not need: a row it handed out is never decoded again. `JpegRowReaderTests`
+compares every outcome with `Decode`'s. What a person touching it should know:
+
+- **Where the state lives.** Everything a decode is in the middle of is in `JpegCore.State`, which `JpegRowDecoder` keeps
+  between calls; the reader itself holds only the next row, the column range and the error to repeat (a failed decode has
+  returned its buffers, so every later call throws the same exception).
+- **A unit begins only when no row is ready.** `Drain` hands out every row the strips can already assemble before the next
+  MCU row is decoded into them. That keeps the strips at unit rows plus 2 whatever batch the caller asks for: rows not yet
+  asked for wait as samples, not as RGBA, and a unit begun early would have nowhere to go.
+- **The walk at `Open`.** `JpegCore.LaterMarkersNeedWholePlanes` follows a baseline stream's markers behind the first scan
+  (skipping the entropy bytes, decoding nothing) and selects whole planes where `DecodeBody` would later have asked for
+  `Restart`: a further SOS, or a JFIF or Adobe marker that changes the colour model. It stops at the first EOI, as
+  `ReadMarkers` does, so a second JPEG behind it (an Ultra HDR gain map) does not cost whole planes. It follows the
+  markers as `ReadMarkers` does, so a change to that loop belongs in `WalkMarker` too. A restart asked for after all
+  throws (`refuseRestart`).
+- **What is still whole.** A progressive stream keeps all its coefficients (every scan is needed before a row can be
+  finished) and streams the IDCT from them. A baseline stream with a scan per component, a further scan or a changed
+  colour marker keeps whole-image planes. Those cost what they cost in `DecodeRegionTo`; only the baseline single-scan
+  case is bounded by the width.
+- **Measured** (4.12, 14,400 x 10,800 baseline 4:2:0, 13,237,446 bytes, no restart markers; `--jpeg-rows-report`, table in
+  the CHANGELOG): the reader at 256 rows took 0.89 s of CPU and 55 MiB peak; one whole decode 0.86 s and 635 MiB;
+  `DecodeRegionTo` at 256 rows 4.78 s and 57 MiB, because without restart markers each band decodes from the top.
+
 **`DecodeRegionTo` is the same engine narrowed, not a second one** (issue #28 ask 1). `SetRegion` leaves every
 full-decode default (`_unitStart/_unitEnd`, `_cropX/_cropW`, `_outEnd`, each component's `WinA/WinN/BlkLo/BlkHi`) at its
 whole-image value, so there is one `EmitRow` and one `StreamScan`. What is not obvious:

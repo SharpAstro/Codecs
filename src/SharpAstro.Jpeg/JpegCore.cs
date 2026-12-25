@@ -25,6 +25,12 @@ namespace SharpAstro.Jpeg;
 /// Progressive streams keep their coefficients whole-image (every scan is needed) and stream the IDCT from
 /// those at the end, so their sample planes never exist either.</para>
 ///
+/// <para><b>It can stop after any output row.</b> <see cref="DecodeBody"/> takes a row limit and, when it is reached,
+/// returns with everything it needs to go on in <see cref="State"/>: a <c>ref struct</c> over a span cannot be kept,
+/// so <see cref="JpegRowDecoder"/> keeps the state and puts it back over the same data. A unit is only begun once
+/// every ready row has been emitted, so what waits for the next call is samples in the strips, never an extra unit.
+/// The one-shot calls are the same code with the limit at the last row.</para>
+///
 /// Departures from the reference:
 ///
 /// <list type="bullet">
@@ -47,49 +53,134 @@ namespace SharpAstro.Jpeg;
 internal ref struct JpegCore
 {
     private readonly ReadOnlySpan<byte> _data;
-    private int _pos;
 
-    // --- entropy bit reader (port of stb's code_buffer machinery) ---
+    /// <summary>One past the last output row this call may emit: <c>_s.OutEnd</c> for a one-shot decode.</summary>
+    private int _limit;
+
+    // --- byte and entropy bit readers (port of stb's code_buffer machinery) ---
+    // Fields of the core itself, not of State: through the nested struct the one-shot decode was about 7% slower.
+    // Save() copies them into State and the constructor that goes on from one copies them back.
+    private int _pos;
     private uint _codeBuffer;
     private int _codeBits;
-    private byte _marker = 0xff;
-    private bool _nomore;
+    private byte _marker;
+    private bool _noMore;
 
-    // --- frame state ---
-    internal int ImgX;
-    internal int ImgY;
-    internal int ImgN;
-    private int _imgHMax, _imgVMax;
-    private int _imgMcuX, _imgMcuY, _imgMcuW, _imgMcuH;
-    private bool _progressive;
-    private bool _jfif;
-    private int _app14ColorTransform = -1;
-    // A four-component stream's output is its CMYK samples, not RGBA (JpegDecoder.DecodeCmykTo). Set at
-    // construction, before the header is read.
-    private bool _literalCmyk;
-    private int _rgbCount;
-    private int _restartInterval;
-    private int _todo;
-    private int _eobRun;
+    /// <summary>The rest of what the decode has apart from the data span, so that it can be kept between calls.</summary>
+    private State _s;
 
-    // --- current scan ---
-    private int _scanN;
-    private readonly int[] _order = new int[4];
-    private int _specStart, _specEnd, _succHigh, _succLow;
+    /// <summary>
+    /// The decode's whole state apart from the data it reads, which a <c>ref struct</c> cannot hold on to. It is a
+    /// plain value: <see cref="JpegRowDecoder"/> keeps a copy between calls and puts it back into a new
+    /// <see cref="JpegCore"/> over the same data. The tables and components are reached through references, so a
+    /// copy shares them (nothing is allocated again, and <see cref="ReturnBuffers"/> nulls each buffer once).
+    /// </summary>
+    internal struct State
+    {
+        public State(int scale, bool wholePlanes, bool literalCmyk)
+        {
+            Scale = scale;
+            BlockSize = 8 / scale;
+            UsePlanes = wholePlanes;
+            LiteralCmyk = literalCmyk;
+            App14ColorTransform = -1;
+            Order = new int[4];
+            HuffDc = [new(), new(), new(), new()];
+            HuffAc = [new(), new(), new(), new()];
+            Dequant = [new ushort[64], new ushort[64], new ushort[64], new ushort[64]];
+            FastAc = [new short[512], new short[512], new short[512], new short[512]];
+            Comp = [new(), new(), new(), new()];
+            Rows = new (byte[], int)[4];
+        }
 
-    // --- tables ---
-    private readonly JpegHuffman[] _huffDc = { new(), new(), new(), new() };
-    private readonly JpegHuffman[] _huffAc = { new(), new(), new(), new() };
-    private readonly ushort[][] _dequant = { new ushort[64], new ushort[64], new ushort[64], new ushort[64] };
-    private readonly short[][] _fastAc = { new short[512], new short[512], new short[512], new short[512] };
+        // --- the core's bit readers, filled by Save() and read back by the constructor ---
+        public int Pos;
+        public uint CodeBuffer;
+        public int CodeBits;
+        public byte Marker;
+        public bool NoMore;
 
-    private readonly Component[] _comp = { new(), new(), new(), new() };
+        // --- frame state ---
+        public int ImgX, ImgY, ImgN;
+        public int HMax, VMax;
+        public int McuX, McuY, McuW, McuH;
+        public bool Progressive;
+        public bool Jfif;
+        public int App14ColorTransform;
+        // A four-component stream's output is its CMYK samples, not RGBA (JpegDecoder.DecodeCmykTo).
+        public bool LiteralCmyk;
+        public int RgbCount;
+        public int RestartInterval;
+        public int Todo;
+        public int EobRun;
+        public int OutX, OutY;
 
-    // --- scaled decode ---
-    private readonly int _scale;     // 1, 2, 4, 8
-    private readonly int _blockSize; // 8 / _scale — IDCT output tile edge
+        // --- current scan ---
+        public int ScanN;
+        public int[] Order;
+        public int SpecStart, SpecEnd, SuccHigh, SuccLow;
 
-    // --- strip pipeline ---
+        // --- tables ---
+        public JpegHuffman[] HuffDc, HuffAc;
+        public ushort[][] Dequant;
+        public short[][] FastAc;
+
+        public Component[] Comp;
+
+        // --- scaled decode ---
+        public int Scale;     // 1, 2, 4, 8
+        public int BlockSize; // 8 / Scale: the IDCT output tile edge
+
+        // --- strip pipeline ---
+        public bool UsePlanes;          // whole-image planes instead of strips (forced, or the fallback cases)
+        public bool Streaming;          // the scan being decoded streams through strips
+        public bool StreamedScan;       // a scan has streamed already (to the end or to a salvaged early end)
+        public bool StripsReady, PlanesReady, PipelineReady;
+        public bool StreamJfif;         // colour markers when the streamed scan began; see DecodeBody
+        public int StreamApp14;
+        public bool IsRgb;
+        public int NextOut;             // next output row to assemble
+        public int TotalUnits;          // MCU rows (interleaved) or block rows (single component)
+        public int UnitsPushed;         // units whose samples are in the strips
+        public long PeakPlaneBytes;
+        public (byte[] Arr, int Off)[] Rows;
+
+        // --- region decode (DecodeRegionTo) ---
+        //
+        // A full decode is the region that happens to be the whole image: every one of these has its full-image value
+        // until SetRegion narrows it, so the assembly below has a single code path and the full decode does not branch.
+        public bool Region;
+        public int OutEnd;              // one past the last output row to assemble: OutY, or the region's end
+        public int CropX, CropW;        // output columns assembled per row: [0, OutX), or the region's
+        public int UnitStart, UnitEnd;  // units that get IDCT and assembly: [0, TotalUnits), or the ones the region reads
+        public int EntropyUnits, TransformedUnits;
+
+        // --- where a paused decode goes on ---
+        public Stage Stage;
+        public int NextMarker;          // the marker the loop looks at next
+        public int ScanUnit;            // the next unit of the streamed scan
+        public int ScanFirstUnit, ScanFirstMcu; // where the streamed scan's entropy decoding began
+    }
+
+    /// <summary>Which loop of the decode goes on, when <see cref="DecodeBody"/> is called.</summary>
+    internal enum Stage
+    {
+        Start,       // the first marker after the frame header has not been read
+        Markers,     // the marker loop
+        Scan,        // inside the streamed baseline scan
+        ScanZeros,   // zero units after that scan ended early
+        Finish,      // the progressive IDCT, streamed
+        Complete,    // whatever rows are left
+        Done,
+    }
+
+    /// <summary>What one call of <see cref="DecodeBody"/> came to.</summary>
+    internal enum Outcome
+    {
+        Done,        // every output row has been delivered
+        Paused,      // the row limit was reached; call again
+        Restart,     // the stream will not stream; decode it again with whole planes
+    }
 
     /// <summary>
     /// Extra plane rows a strip holds on top of one unit. After a unit the upsampler's lowest row still
@@ -99,45 +190,44 @@ internal ref struct JpegCore
     /// </summary>
     private const int StripMargin = 2;
 
-    private bool _usePlanes;         // whole-image planes instead of strips (forced, or the fallback cases)
-    private bool _streaming;          // the scan being decoded streams through strips
-    private bool _streamedScan;       // a scan has streamed already (to the end or to a salvaged early end)
-    private bool _stripsReady, _planesReady, _pipelineReady;
-    private bool _streamJfif;         // colour markers when the streamed scan began; see DecodeBody
-    private int _streamApp14;
-    private bool _isRgb;
-    private int _nextOut;             // next output row to assemble
-    private int _totalUnits;          // MCU rows (interleaved) or block rows (single component)
-    private int _unitsPushed;         // units whose samples are in the strips
-    private long _peakPlaneBytes;
-    private readonly (byte[] Arr, int Off)[] _rows = new (byte[], int)[4];
-
-    // --- region decode (DecodeRegionTo) ---
-    //
-    // A full decode is the region that happens to be the whole image: every one of these has its full-image value
-    // until SetRegion narrows it, so the assembly below has a single code path and the full decode does not branch.
-
-    private bool _region;
-    private int _outEnd;              // one past the last output row to assemble: OutY, or the region's end
-    private int _cropX, _cropW;       // output columns assembled per row: [0, OutX), or the region's
-    private int _unitStart, _unitEnd; // units that get IDCT and assembly: [0, _totalUnits), or the ones the region reads
-    private int _entropyUnits, _transformedUnits;
-
-    internal int OutX { get; private set; }
-    internal int OutY { get; private set; }
+    internal int OutX => _s.OutX;
+    internal int OutY => _s.OutY;
+    internal int NextRow => _s.NextOut;
 
     /// <summary>What this decode held and which engine ran it (see <see cref="JpegDecodeStats"/>).</summary>
-    internal JpegDecodeStats Stats => new(_peakPlaneBytes, _usePlanes, false, _streamedScan ? _entropyUnits : _totalUnits, _transformedUnits);
+    internal JpegDecodeStats Stats => new(_s.PeakPlaneBytes, _s.UsePlanes, false, _s.StreamedScan ? _s.EntropyUnits : _s.TotalUnits, _s.TransformedUnits);
 
-    public JpegCore(ReadOnlySpan<byte> data, int scale, bool wholePlanes = false)
+    public JpegCore(ReadOnlySpan<byte> data, int scale, bool wholePlanes = false, bool literalCmyk = false)
     {
         _data = data;
-        _scale = scale;
-        _blockSize = 8 / scale;
-        _usePlanes = wholePlanes;
+        _s = new State(scale, wholePlanes, literalCmyk);
+        _marker = 0xff;
     }
 
-    private sealed class Component
+    /// <summary>Goes on from a state <see cref="Save"/> kept, over the same data.</summary>
+    internal JpegCore(ReadOnlySpan<byte> data, in State state)
+    {
+        _data = data;
+        _s = state;
+        _pos = state.Pos;
+        _codeBuffer = state.CodeBuffer;
+        _codeBits = state.CodeBits;
+        _marker = state.Marker;
+        _noMore = state.NoMore;
+    }
+
+    internal readonly State Save()
+    {
+        var state = _s;
+        state.Pos = _pos;
+        state.CodeBuffer = _codeBuffer;
+        state.CodeBits = _codeBits;
+        state.Marker = _marker;
+        state.NoMore = _noMore;
+        return state;
+    }
+
+    internal sealed class Component
     {
         public int Id, H, V, Tq, Hd, Ha;
         public int DcPred;
@@ -187,20 +277,20 @@ internal ref struct JpegCore
         // maxima, so derive subsampling directly from the component factors here.
         var hMax = 1;
         var vMax = 1;
-        for (var i = 0; i < ImgN; ++i)
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            hMax = Math.Max(hMax, _comp[i].H);
-            vMax = Math.Max(vMax, _comp[i].V);
+            hMax = Math.Max(hMax, _s.Comp[i].H);
+            vMax = Math.Max(vMax, _s.Comp[i].V);
         }
 
         var subsampled = false;
-        for (var i = 0; i < ImgN; ++i)
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            if (_comp[i].H != hMax || _comp[i].V != vMax)
+            if (_s.Comp[i].H != hMax || _s.Comp[i].V != vMax)
                 subsampled = true;
         }
 
-        return new JpegInfo(ImgX, ImgY, ImgN, _progressive) { ChromaSubsampled = subsampled };
+        return new JpegInfo(_s.ImgX, _s.ImgY, _s.ImgN, _s.Progressive) { ChromaSubsampled = subsampled };
     }
 
     /// <summary>
@@ -218,18 +308,15 @@ internal ref struct JpegCore
         bool literalCmyk = false)
         where TSink : IJpegRowSink, allows ref struct
     {
-        var core = new JpegCore(data, scale, forceWholePlanes) { _literalCmyk = literalCmyk };
+        var core = Open(data, scale, forceWholePlanes, region, literalCmyk);
         long peak;
         try
         {
-            core.ReadHeader();
-            if (region is { } r)
-                core.SetRegion(r);
             sink.Begin(core.OutX, core.OutY);
-            if (core.DecodeBody(ref sink))
+            if (core.DecodeBody(ref sink) == Outcome.Done)
                 return core.Stats;
 
-            peak = core._peakPlaneBytes;
+            peak = core._s.PeakPlaneBytes;
         }
         finally
         {
@@ -238,12 +325,9 @@ internal ref struct JpegCore
 
         // The stream would not stream (see DecodeBody). The sink has some of its rows already; the whole-plane
         // engine delivers all of them again from row 0.
-        var again = new JpegCore(data, scale, wholePlanes: true) { _literalCmyk = literalCmyk };
+        var again = Open(data, scale, wholePlanes: true, region, literalCmyk);
         try
         {
-            again.ReadHeader();
-            if (region is { } r2)
-                again.SetRegion(r2);
             again.DecodeBody(ref sink);
             var stats = again.Stats;
             return stats with { PeakPlaneBytes = Math.Max(peak, stats.PeakPlaneBytes), Restarted = true };
@@ -255,12 +339,33 @@ internal ref struct JpegCore
     }
 
     /// <summary>
+    /// A core with its header read and any region set, ready for <see cref="DecodeBody"/>. Returns its buffers
+    /// itself if that throws; after that they are the caller's to return.
+    /// </summary>
+    internal static JpegCore Open(ReadOnlySpan<byte> data, int scale, bool wholePlanes, JpegRegion? region, bool literalCmyk)
+    {
+        var core = new JpegCore(data, scale, wholePlanes, literalCmyk);
+        try
+        {
+            core.ReadHeader();
+            if (region is { } r)
+                core.SetRegion(r);
+            return core;
+        }
+        catch
+        {
+            core.ReturnBuffers();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Parses SOI → SOF and sets up the frame geometry (<see cref="OutX"/>, <see cref="OutY"/>, the MCU grid
     /// and the progressive coefficient stores). Decodes no entropy data and holds no sample memory yet.
     /// </summary>
     public void ReadHeader()
     {
-        _restartInterval = 0;
+        _s.RestartInterval = 0;
         DecodeHeader(ScanMode.Load);
     }
 
@@ -283,17 +388,19 @@ internal ref struct JpegCore
                 $"Region ({x}, {y}) {w}×{h} is empty or not inside the {OutX}×{OutY} image at this scale.", nameof(region));
         }
 
-        _region = true;
-        _cropX = x;
-        _cropW = w;
-        _nextOut = y;
-        _outEnd = y + h;
+        _s.Region = true;
+        _s.CropX = x;
+        _s.CropW = w;
+        _s.NextOut = y;
+        _s.OutEnd = y + h;
     }
 
     /// <summary>
-    /// Decodes the scans and streams every output row to <paramref name="sink"/>. Returns false when the stream
+    /// Decodes the scans and streams output rows to <paramref name="sink"/> until the image is done or
+    /// <paramref name="rowLimit"/> is reached, and can be called again to go on from there (on this value or, over
+    /// the same data, on a new one built from <see cref="Save"/>). <see cref="Outcome.Restart"/> says the stream
     /// cannot be decoded a few rows at a time and must be decoded again with whole planes
-    /// (<c>new JpegCore(data, scale, wholePlanes: true)</c>); the rows already delivered are then overwritten.
+    /// (<c>Open(data, scale, wholePlanes: true, ...)</c>); the rows already delivered are then overwritten.
     /// That is the case when
     /// <list type="bullet">
     /// <item>a scan follows the one that streamed: today's decoder lets a later scan overwrite the blocks of an
@@ -302,38 +409,84 @@ internal ref struct JpegCore
     /// state at the end of the stream, and the rows streamed used the state at the start of the scan.</item>
     /// </list>
     /// Neither occurs in a valid file; both are cheap to detect and are the only reasons for a restart.
+    ///
+    /// <para>Nothing after the last row the limit allows is decoded, except when that row is the image's last: then
+    /// the rest of the marker loop runs in the same call, so what a whole decode raises after the scan (a DNL that
+    /// does not match, a bad SOS) is raised here too.</para>
     /// </summary>
-    public bool DecodeBody<TSink>(ref TSink sink)
+    /// <param name="rowLimit">One past the last output row (the image's own row number) this call may deliver.
+    /// At least one more than <see cref="NextRow"/>.</param>
+    public Outcome DecodeBody<TSink>(ref TSink sink, int rowLimit = int.MaxValue)
         where TSink : IJpegRowSink, allows ref struct
     {
-        if (!DecodeJpegImage(ref sink))
-            return false;
+        _limit = Math.Min(rowLimit, _s.OutEnd);
+        if (_s.Stage == Stage.Start)
+        {
+            _s.NextMarker = GetMarker();
+            _s.Stage = Stage.Markers;
+        }
 
-        if (_streamedScan && (_jfif != _streamJfif || _app14ColorTransform != _streamApp14))
-            return false;
+        while (true)
+        {
+            switch (_s.Stage)
+            {
+                case Stage.Markers:
+                    if (!ReadMarkers(ref sink))
+                        return Outcome.Restart;
+                    break;
 
-        CompleteImage(ref sink);
-        return true;
+                case Stage.Scan:
+                    if (!StreamScan(ref sink))
+                        return Outcome.Paused;
+                    break;
+
+                case Stage.ScanZeros:
+                    if (!FlushZeroUnits(ref sink))
+                        return Outcome.Paused;
+                    AfterScan();
+                    break;
+
+                case Stage.Finish:
+                    if (!FinishStreamed(ref sink))
+                        return Outcome.Paused;
+                    _s.Stage = Stage.Complete;
+                    break;
+
+                case Stage.Complete:
+                    if (_s.StreamedScan && (_s.Jfif != _s.StreamJfif || _s.App14ColorTransform != _s.StreamApp14))
+                        return Outcome.Restart;
+                    if (!CompleteImage(ref sink))
+                        return Outcome.Paused;
+                    _s.Stage = Stage.Done;
+                    break;
+
+                default:
+                    return Outcome.Done;
+            }
+        }
     }
 
     /// <summary>
     /// Makes sure every output row has been delivered. Reached after the markers are exhausted, which for a
-    /// salvaged stream can be before any scan, or before a progressive stream's <see cref="Finish"/>: the planes
+    /// salvaged stream can be before any scan, or before a progressive stream's <see cref="FinishStreamed"/>: the planes
     /// such a decode leaves are zero, and the same zero rows go through the same assembly as everything else.
+    /// Returns false when the row limit stopped it.
     /// </summary>
-    private void CompleteImage<TSink>(ref TSink sink)
+    private bool CompleteImage<TSink>(ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        if (_usePlanes)
+        if (_s.UsePlanes)
         {
             EnsurePlanes(); // a stream with no scan at all still converts (zero) planes
             EmitAllRows(ref sink);
+            return _s.NextOut >= _s.OutEnd;
         }
-        else if (_nextOut < _outEnd)
-        {
-            EnsureStrips();
-            FlushZeroUnits(_unitsPushed, ref sink);
-        }
+
+        if (_s.NextOut >= _s.OutEnd)
+            return true;
+
+        EnsureStrips();
+        return FlushZeroUnits(ref sink);
     }
 
     // ============================== sample memory ==============================
@@ -343,20 +496,20 @@ internal ref struct JpegCore
     /// </summary>
     private void PreparePipeline()
     {
-        if (_pipelineReady)
+        if (_s.PipelineReady)
             return;
 
-        _pipelineReady = true;
-        for (var k = 0; k < ImgN; ++k)
+        _s.PipelineReady = true;
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
-            c.Hs = _imgHMax / c.H;
-            c.Vs = _imgVMax / c.V;
+            var c = _s.Comp[k];
+            c.Hs = _s.HMax / c.H;
+            c.Vs = _s.VMax / c.V;
             c.YStep = c.Vs >> 1;
             c.WLores = (OutX + c.Hs - 1) / c.Hs;
             c.YPos = 0;
             c.Line0 = c.Line1 = 0;
-            c.YsScaled = (c.Y + _scale - 1) / _scale;
+            c.YsScaled = (c.Y + _s.Scale - 1) / _s.Scale;
             c.ResampleKind =
                 c.Hs == 1 && c.Vs == 1 ? JpegResample.OneToOne :
                 c.Hs == 1 && c.Vs == 2 ? JpegResample.V2 :
@@ -368,11 +521,11 @@ internal ref struct JpegCore
 
             // The 1:1 kernel aliases the plane row instead of copying it, so only the others need a buffer.
             if (c.ResampleKind != JpegResample.OneToOne)
-                c.LineBuf = ArrayPool<byte>.Shared.Rent(_region ? c.WinN * c.Hs + 3 : OutX + 3);
+                c.LineBuf = ArrayPool<byte>.Shared.Rent(_s.Region ? c.WinN * c.Hs + 3 : OutX + 3);
         }
 
-        _isRgb = ComputeIsRgb();
-        if (_region)
+        _s.IsRgb = ComputeIsRgb();
+        if (_s.Region)
             PlanRows();
     }
 
@@ -389,7 +542,7 @@ internal ref struct JpegCore
     /// </summary>
     private void PlanColumns(Component c)
     {
-        if (!_region)
+        if (!_s.Region)
         {
             c.WinA = 0;
             c.WinN = c.WLores;
@@ -399,16 +552,16 @@ internal ref struct JpegCore
             return;
         }
 
-        var first = _cropX / c.Hs;
-        var last = (_cropX + _cropW - 1) / c.Hs;
+        var first = _s.CropX / c.Hs;
+        var last = (_s.CropX + _s.CropW - 1) / c.Hs;
         var margin = c.ResampleKind == JpegResample.H2 || c.ResampleKind == JpegResample.Hv2;
         var a = margin ? Math.Max(0, first - 1) : first;
         var b = margin ? Math.Min(c.WLores, last + 2) : last + 1; // exclusive; last < WLores
         c.WinA = a;
         c.WinN = b - a;
-        c.CropOff = _cropX - a * c.Hs;
-        c.BlkLo = a / _blockSize;
-        c.BlkHi = (b - 1) / _blockSize;
+        c.CropOff = _s.CropX - a * c.Hs;
+        c.BlkLo = a / _s.BlockSize;
+        c.BlkHi = (b - 1) / _s.BlockSize;
     }
 
     /// <summary>
@@ -419,14 +572,14 @@ internal ref struct JpegCore
     /// </summary>
     private void PlanRows()
     {
-        var first = _nextOut;
-        var last = _outEnd - 1;
+        var first = _s.NextOut;
+        var last = _s.OutEnd - 1;
         var u0 = int.MaxValue;
         var u1 = 0;
-        for (var k = 0; k < ImgN; ++k)
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
-            var rowsPerUnit = c.UnitBlockRows * _blockSize;
+            var c = _s.Comp[k];
+            var rowsPerUnit = c.UnitBlockRows * _s.BlockSize;
             SeedRows(c, first);
             u0 = Math.Min(u0, PlaneRowsRead(c).Lowest / rowsPerUnit);
             SeedRows(c, last);
@@ -434,9 +587,9 @@ internal ref struct JpegCore
             SeedRows(c, first);
         }
 
-        _unitStart = u0;
-        _unitEnd = Math.Min(u1, _totalUnits - 1) + 1;
-        _unitsPushed = u0;
+        _s.UnitStart = u0;
+        _s.UnitEnd = Math.Min(u1, _s.TotalUnits - 1) + 1;
+        _s.UnitsPushed = u0;
     }
 
     /// <summary>
@@ -468,7 +621,7 @@ internal ref struct JpegCore
         return (c.UsesFar ? c.Line0 : near, (c.UsesFar || yBot) ? c.Line1 : c.Line0);
     }
 
-    private bool ComputeIsRgb() => ImgN == 3 && (_rgbCount == 3 || (_app14ColorTransform == 0 && !_jfif));
+    private bool ComputeIsRgb() => _s.ImgN == 3 && (_s.RgbCount == 3 || (_s.App14ColorTransform == 0 && !_s.Jfif));
 
     /// <summary>
     /// Rents each component's strip: one unit of rows plus <see cref="StripMargin"/>, zeroed. The size is a
@@ -478,31 +631,31 @@ internal ref struct JpegCore
     /// </summary>
     private void EnsureStrips()
     {
-        if (_stripsReady)
+        if (_s.StripsReady)
             return;
 
-        _stripsReady = true;
+        _s.StripsReady = true;
         PreparePipeline();
-        _streamJfif = _jfif;
-        _streamApp14 = _app14ColorTransform;
+        _s.StreamJfif = _s.Jfif;
+        _s.StreamApp14 = _s.App14ColorTransform;
 
-        for (var k = 0; k < ImgN; ++k)
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
-            c.StripRows = c.UnitBlockRows * _blockSize + StripMargin;
+            var c = _s.Comp[k];
+            c.StripRows = c.UnitBlockRows * _s.BlockSize + StripMargin;
 
             // A region's strip holds only the block columns it reads, and starts at the first unit it reads: the
             // plane rows and columns above and left of that are never written, and never read.
-            c.ColBase = c.BlkLo * _blockSize;
-            c.Stride = _region ? (c.BlkHi - c.BlkLo + 1) * _blockSize : c.W2;
+            c.ColBase = c.BlkLo * _s.BlockSize;
+            c.Stride = _s.Region ? (c.BlkHi - c.BlkLo + 1) * _s.BlockSize : c.W2;
             var length = c.StripRows * c.Stride;
             c.Data = ArrayPool<byte>.Shared.Rent(length);
             c.DataPooled = true;
             // Zeroed as the whole plane was, so what a salvaged stream never writes is deterministic.
             c.Data.AsSpan(0, length).Clear();
-            c.StripBase = _unitStart * c.UnitBlockRows * _blockSize;
+            c.StripBase = _s.UnitStart * c.UnitBlockRows * _s.BlockSize;
             c.Avail = c.StripBase;
-            _peakPlaneBytes += c.Data.Length;
+            _s.PeakPlaneBytes += c.Data.Length;
         }
     }
 
@@ -514,14 +667,14 @@ internal ref struct JpegCore
     /// </summary>
     private void EnsurePlanes()
     {
-        if (_planesReady)
+        if (_s.PlanesReady)
             return;
 
-        _planesReady = true;
+        _s.PlanesReady = true;
         PreparePipeline();
-        for (var k = 0; k < ImgN; ++k)
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
+            var c = _s.Comp[k];
             var length = c.W2 * c.H2; // ≤ int.MaxValue, checked with the frame header
             c.Data = new byte[length];
             c.DataPooled = false;
@@ -530,7 +683,7 @@ internal ref struct JpegCore
             c.ColBase = 0;
             c.StripRows = c.H2;
             c.Avail = int.MaxValue;
-            _peakPlaneBytes += length;
+            _s.PeakPlaneBytes += length;
         }
     }
 
@@ -539,7 +692,7 @@ internal ref struct JpegCore
     {
         for (var i = 0; i < 4; ++i)
         {
-            var c = _comp[i];
+            var c = _s.Comp[i];
             if (c.Data != null)
             {
                 if (c.DataPooled)
@@ -570,10 +723,10 @@ internal ref struct JpegCore
     /// </summary>
     private void BeginUnit()
     {
-        ++_transformedUnits;
-        for (var k = 0; k < ImgN; ++k)
+        ++_s.TransformedUnits;
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
+            var c = _s.Comp[k];
             var low = Math.Min(c.Line0, c.Avail);
             if (low > c.StripBase)
             {
@@ -583,7 +736,7 @@ internal ref struct JpegCore
                 c.StripBase = low;
             }
 
-            if (c.Avail - c.StripBase + c.UnitBlockRows * _blockSize > c.StripRows)
+            if (c.Avail - c.StripBase + c.UnitBlockRows * _s.BlockSize > c.StripRows)
                 throw new InvalidOperationException("JPEG: strip window overflow (decoder bug)");
         }
     }
@@ -596,14 +749,14 @@ internal ref struct JpegCore
     private void EndUnit<TSink>(int unit, ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        var last = unit == _totalUnits - 1;
-        for (var k = 0; k < ImgN; ++k)
+        var last = unit == _s.TotalUnits - 1;
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
-            c.Avail = last ? int.MaxValue : (unit + 1) * c.UnitBlockRows * _blockSize;
+            var c = _s.Comp[k];
+            c.Avail = last ? int.MaxValue : (unit + 1) * c.UnitBlockRows * _s.BlockSize;
         }
 
-        _unitsPushed = unit + 1;
+        _s.UnitsPushed = unit + 1;
         EmitReadyRows(ref sink);
     }
 
@@ -614,28 +767,34 @@ internal ref struct JpegCore
     private void ClearUnitColumns(Component c, int unit, int fromCol)
     {
         var from = Math.Clamp(fromCol - c.ColBase, 0, c.Stride);
-        var rows = c.UnitBlockRows * _blockSize;
+        var rows = c.UnitBlockRows * _s.BlockSize;
         var first = unit * rows - c.StripBase;
         for (var r = 0; r < rows; ++r)
             c.Data.AsSpan((first + r) * c.Stride + from, c.Stride - from).Clear();
     }
 
     /// <summary>
-    /// Pushes all-zero units through the assembly from <paramref name="from"/> on. A zero plane is what today's
+    /// Pushes all-zero units through the assembly, from the first one not yet pushed. A zero plane is what today's
     /// decoder leaves wherever a scan did not reach, so a salvaged stream (restart interval run out, no scan,
     /// a bad marker, a progressive stream that never finished) converts the same zeros, blended with the rows
-    /// above exactly as the whole planes were.
+    /// above exactly as the whole planes were. Returns false when the row limit stopped it.
     /// </summary>
-    private void FlushZeroUnits<TSink>(int from, ref TSink sink)
+    private bool FlushZeroUnits<TSink>(ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        for (var u = from; u < _unitEnd; ++u)
+        while (_s.UnitsPushed < _s.UnitEnd)
         {
+            if (Drain(ref sink))
+                return false;
+
+            var u = _s.UnitsPushed;
             BeginUnit();
-            for (var k = 0; k < ImgN; ++k)
-                ClearUnitColumns(_comp[k], u, 0);
+            for (var k = 0; k < _s.ImgN; ++k)
+                ClearUnitColumns(_s.Comp[k], u, 0);
             EndUnit(u, ref sink);
         }
+
+        return !Drain(ref sink);
     }
 
     // ============================== assembly ==============================
@@ -648,18 +807,30 @@ internal ref struct JpegCore
     private void EmitReadyRows<TSink>(ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        while (_nextOut < _outEnd && NextRowIsReady())
+        while (_s.NextOut < _limit && NextRowIsReady())
         {
-            EmitRow(_nextOut, ref sink);
-            ++_nextOut;
+            EmitRow(_s.NextOut, ref sink);
+            ++_s.NextOut;
         }
+    }
+
+    /// <summary>
+    /// Emits the ready rows up to the limit, and says whether the limit stopped it with rows still owed. Every unit
+    /// loop asks this before it begins a unit: a unit is only decoded once every ready row has been emitted, which
+    /// is what keeps <see cref="StripMargin"/> at 2, and the rows not yet asked for wait in the strip as samples.
+    /// </summary>
+    private bool Drain<TSink>(ref TSink sink)
+        where TSink : IJpegRowSink, allows ref struct
+    {
+        EmitReadyRows(ref sink);
+        return _limit < _s.OutEnd && _s.NextOut >= _limit;
     }
 
     private bool NextRowIsReady()
     {
-        for (var k = 0; k < ImgN; ++k)
+        for (var k = 0; k < _s.ImgN; ++k)
         {
-            var c = _comp[k];
+            var c = _s.Comp[k];
             var need = (c.UsesFar || c.YStep >= (c.Vs >> 1)) ? c.Line1 : c.Line0;
             if (need >= c.Avail)
                 return false;
@@ -673,11 +844,11 @@ internal ref struct JpegCore
         where TSink : IJpegRowSink, allows ref struct
     {
         // Converted with the colour markers as they stand at the end of the stream, as stb does.
-        _isRgb = ComputeIsRgb();
-        while (_nextOut < _outEnd)
+        _s.IsRgb = ComputeIsRgb();
+        while (_s.NextOut < _limit)
         {
-            EmitRow(_nextOut, ref sink);
-            ++_nextOut;
+            EmitRow(_s.NextOut, ref sink);
+            ++_s.NextOut;
         }
     }
 
@@ -692,19 +863,19 @@ internal ref struct JpegCore
     {
         // Current output-resolution row per component: (array, offset) because the
         // 1:1 kernel aliases the plane directly instead of copying.
-        var rows = _rows;
-        var decodeN = ImgN;
-        var width = _cropW;
+        var rows = _s.Rows;
+        var decodeN = _s.ImgN;
+        var width = _s.CropW;
 
         for (var k = 0; k < decodeN; ++k)
         {
-            var c = _comp[k];
+            var c = _s.Comp[k];
             var yBot = c.YStep >= (c.Vs >> 1);
             var inNear = ((yBot ? c.Line1 : c.Line0) - c.StripBase) * c.Stride;
             var inFar = ((yBot ? c.Line0 : c.Line1) - c.StripBase) * c.Stride;
             if (c.ResampleKind == JpegResample.OneToOne)
             {
-                rows[k] = (c.Data!, inNear + (_cropX - c.ColBase));
+                rows[k] = (c.Data!, inNear + (_s.CropX - c.ColBase));
             }
             else
             {
@@ -725,9 +896,9 @@ internal ref struct JpegCore
         var outRow = sink.RowBuffer(j);
         var y = rows[0].Arr.AsSpan(rows[0].Off);
 
-        if (ImgN == 3)
+        if (_s.ImgN == 3)
         {
-            if (_isRgb)
+            if (_s.IsRgb)
             {
                 var g = rows[1].Arr.AsSpan(rows[1].Off);
                 var b = rows[2].Arr.AsSpan(rows[2].Off);
@@ -744,17 +915,17 @@ internal ref struct JpegCore
                 JpegColor.YCbCrToRgbaRow(outRow, y, rows[1].Arr.AsSpan(rows[1].Off), rows[2].Arr.AsSpan(rows[2].Off), width);
             }
         }
-        else if (ImgN == 4)
+        else if (_s.ImgN == 4)
         {
             var c1 = rows[1].Arr.AsSpan(rows[1].Off);
             var c2 = rows[2].Arr.AsSpan(rows[2].Off);
             var c3 = rows[3].Arr.AsSpan(rows[3].Off);
-            if (_literalCmyk)
+            if (_s.LiteralCmyk)
             {
                 // CMYK as libjpeg's JCS_CMYK output gives it: a YCCK stream (transform 2) converted back, C = 255 - R
                 // and so on with K as stored (jdcolor.c ycck_cmyk_convert); every other stream, tagged transform 0
                 // or untagged, as stored. Never inverted for the Adobe marker.
-                if (_app14ColorTransform == 2)
+                if (_s.App14ColorTransform == 2)
                 {
                     JpegColor.YCbCrToRgbaRow(outRow, y, c1, c2, width);
                     for (var i = 0; i < width; ++i)
@@ -776,7 +947,7 @@ internal ref struct JpegCore
                     }
                 }
             }
-            else if (_app14ColorTransform == 0)
+            else if (_s.App14ColorTransform == 0)
             {
                 // Plain Adobe CMYK: fold K into each ink channel.
                 for (var i = 0; i < width; ++i)
@@ -788,7 +959,7 @@ internal ref struct JpegCore
                     outRow[i * 4 + 3] = 255;
                 }
             }
-            else if (_app14ColorTransform == 2)
+            else if (_s.App14ColorTransform == 2)
             {
                 // YCCK: YCbCr → RGB, invert to CMY, then fold K.
                 JpegColor.YCbCrToRgbaRow(outRow, y, c1, c2, width);
@@ -856,7 +1027,7 @@ internal ref struct JpegCore
     {
         do
         {
-            var b = _nomore ? 0u : Get8();
+            var b = _noMore ? 0u : Get8();
             if (b == 0xff)
             {
                 int c = Get8();
@@ -868,7 +1039,7 @@ internal ref struct JpegCore
                     // A real marker terminates entropy data; remember it and feed
                     // zero bits from here on (stb's "nomore" mechanism).
                     _marker = (byte)c;
-                    _nomore = true;
+                    _noMore = true;
                     return;
                 }
                 // 0xFF00 is a stuffed literal 0xFF byte — fall through with b = 0xff.
@@ -973,10 +1144,10 @@ internal ref struct JpegCore
 
         data.Clear();
         var diff = t != 0 ? ExtendReceive(t) : 0;
-        if (!AddIntsValid(_comp[b].DcPred, diff))
+        if (!AddIntsValid(_s.Comp[b].DcPred, diff))
             throw Err("bad delta");
-        var dc = _comp[b].DcPred + diff;
-        _comp[b].DcPred = dc;
+        var dc = _s.Comp[b].DcPred + diff;
+        _s.Comp[b].DcPred = dc;
         if (!Mul2ShortsValid(dc, dequant[0]))
             throw Err("can't merge dc and ac");
         data[0] = (short)(dc * dequant[0]);
@@ -1028,12 +1199,12 @@ internal ref struct JpegCore
 
     private void DecodeBlockProgDc(scoped Span<short> data, JpegHuffman hdc, int b)
     {
-        if (_specEnd != 0)
+        if (_s.SpecEnd != 0)
             throw Err("can't merge dc and ac");
         if (_codeBits < 16)
             GrowBuffer();
 
-        if (_succHigh == 0)
+        if (_s.SuccHigh == 0)
         {
             // First DC scan: full magnitude at succ_low precision.
             data.Clear();
@@ -1041,38 +1212,38 @@ internal ref struct JpegCore
             if (t < 0 || t > 15)
                 throw Err("can't merge dc and ac");
             var diff = t != 0 ? ExtendReceive(t) : 0;
-            if (!AddIntsValid(_comp[b].DcPred, diff))
+            if (!AddIntsValid(_s.Comp[b].DcPred, diff))
                 throw Err("bad delta");
-            var dc = _comp[b].DcPred + diff;
-            _comp[b].DcPred = dc;
-            if (!Mul2ShortsValid(dc, 1 << _succLow))
+            var dc = _s.Comp[b].DcPred + diff;
+            _s.Comp[b].DcPred = dc;
+            if (!Mul2ShortsValid(dc, 1 << _s.SuccLow))
                 throw Err("can't merge dc and ac");
-            data[0] = (short)(dc * (1 << _succLow));
+            data[0] = (short)(dc * (1 << _s.SuccLow));
         }
         else
         {
             // DC refinement: one bit per block.
             if (GetBit())
-                data[0] = (short)(data[0] + (1 << _succLow));
+                data[0] = (short)(data[0] + (1 << _s.SuccLow));
         }
     }
 
     private void DecodeBlockProgAc(scoped Span<short> data, JpegHuffman hac, short[] fac)
     {
-        if (_specStart == 0)
+        if (_s.SpecStart == 0)
             throw Err("can't merge dc and ac");
 
-        if (_succHigh == 0)
+        if (_s.SuccHigh == 0)
         {
             // First AC scan for this band.
-            var shift = _succLow;
-            if (_eobRun != 0)
+            var shift = _s.SuccLow;
+            if (_s.EobRun != 0)
             {
-                --_eobRun;
+                --_s.EobRun;
                 return;
             }
 
-            var k = _specStart;
+            var k = _s.SpecStart;
             do
             {
                 if (_codeBits < 16)
@@ -1102,10 +1273,10 @@ internal ref struct JpegCore
                     {
                         if (r < 15)
                         {
-                            _eobRun = 1 << r;
+                            _s.EobRun = 1 << r;
                             if (r != 0)
-                                _eobRun += GetBits(r);
-                            --_eobRun;
+                                _s.EobRun += GetBits(r);
+                            --_s.EobRun;
                             break;
                         }
 
@@ -1118,18 +1289,18 @@ internal ref struct JpegCore
                         data[zig] = (short)(ExtendReceive(s) * (1 << shift));
                     }
                 }
-            } while (k <= _specEnd);
+            } while (k <= _s.SpecEnd);
         }
         else
         {
             // AC refinement: correction bits for already-nonzero coefficients,
             // newly-significant coefficients placed after `r` zero-history slots.
-            var bit = (short)(1 << _succLow);
+            var bit = (short)(1 << _s.SuccLow);
 
-            if (_eobRun != 0)
+            if (_s.EobRun != 0)
             {
-                --_eobRun;
-                for (var k = _specStart; k <= _specEnd; ++k)
+                --_s.EobRun;
+                for (var k = _s.SpecStart; k <= _s.SpecEnd; ++k)
                 {
                     ref var p = ref data[Dezigzag[k]];
                     if (p != 0 && GetBit() && (p & bit) == 0)
@@ -1138,7 +1309,7 @@ internal ref struct JpegCore
             }
             else
             {
-                var k = _specStart;
+                var k = _s.SpecStart;
                 do
                 {
                     var rs = HuffDecode(hac);
@@ -1151,9 +1322,9 @@ internal ref struct JpegCore
                     {
                         if (r < 15)
                         {
-                            _eobRun = (1 << r) - 1;
+                            _s.EobRun = (1 << r) - 1;
                             if (r != 0)
-                                _eobRun += GetBits(r);
+                                _s.EobRun += GetBits(r);
                             r = 64; // never reaches the newCoeff write below
                         }
                     }
@@ -1164,7 +1335,7 @@ internal ref struct JpegCore
                         newCoeff = GetBit() ? bit : -bit;
                     }
 
-                    while (k <= _specEnd)
+                    while (k <= _s.SpecEnd)
                     {
                         ref var p = ref data[Dezigzag[k++]];
                         if (p != 0)
@@ -1183,7 +1354,7 @@ internal ref struct JpegCore
                             --r;
                         }
                     }
-                } while (k <= _specEnd);
+                } while (k <= _s.SpecEnd);
             }
         }
     }
@@ -1213,11 +1384,11 @@ internal ref struct JpegCore
     {
         _codeBits = 0;
         _codeBuffer = 0;
-        _nomore = false;
-        _comp[0].DcPred = _comp[1].DcPred = _comp[2].DcPred = _comp[3].DcPred = 0;
+        _noMore = false;
+        _s.Comp[0].DcPred = _s.Comp[1].DcPred = _s.Comp[2].DcPred = _s.Comp[3].DcPred = 0;
         _marker = 0xff;
-        _todo = _restartInterval != 0 ? _restartInterval : 0x7fffffff;
-        _eobRun = 0;
+        _s.Todo = _s.RestartInterval != 0 ? _s.RestartInterval : 0x7fffffff;
+        _s.EobRun = 0;
     }
 
     /// <summary>
@@ -1228,7 +1399,7 @@ internal ref struct JpegCore
     /// </summary>
     private bool CheckRestart()
     {
-        if (--_todo > 0)
+        if (--_s.Todo > 0)
             return true;
 
         if (_codeBits < 24)
@@ -1242,21 +1413,21 @@ internal ref struct JpegCore
     private void ParseEntropyCodedData()
     {
         Reset();
-        if (!_progressive)
+        if (!_s.Progressive)
         {
             Span<short> data = stackalloc short[64];
-            if (_scanN == 1)
+            if (_s.ScanN == 1)
             {
                 // Non-interleaved: this component's own block grid, no MCU padding.
-                var n = _order[0];
-                var c = _comp[n];
+                var n = _s.Order[0];
+                var c = _s.Comp[n];
                 var w = (c.X + 7) >> 3;
                 var h = (c.Y + 7) >> 3;
                 for (var j = 0; j < h; ++j)
                 {
                     for (var i = 0; i < w; ++i)
                     {
-                        DecodeBlock(data, _huffDc[c.Hd], _huffAc[c.Ha], _fastAc[c.Ha], n, _dequant[c.Tq]);
+                        DecodeBlock(data, _s.HuffDc[c.Hd], _s.HuffAc[c.Ha], _s.FastAc[c.Ha], n, _s.Dequant[c.Tq]);
                         IdctToPlane(c, i, j, data);
                         if (!CheckRestart())
                             return;
@@ -1266,19 +1437,19 @@ internal ref struct JpegCore
             else
             {
                 // Interleaved: full MCU sweep, h×v blocks per component per MCU.
-                for (var j = 0; j < _imgMcuY; ++j)
+                for (var j = 0; j < _s.McuY; ++j)
                 {
-                    for (var i = 0; i < _imgMcuX; ++i)
+                    for (var i = 0; i < _s.McuX; ++i)
                     {
-                        for (var k = 0; k < _scanN; ++k)
+                        for (var k = 0; k < _s.ScanN; ++k)
                         {
-                            var n = _order[k];
-                            var c = _comp[n];
+                            var n = _s.Order[k];
+                            var c = _s.Comp[n];
                             for (var y = 0; y < c.V; ++y)
                             {
                                 for (var x = 0; x < c.H; ++x)
                                 {
-                                    DecodeBlock(data, _huffDc[c.Hd], _huffAc[c.Ha], _fastAc[c.Ha], n, _dequant[c.Tq]);
+                                    DecodeBlock(data, _s.HuffDc[c.Hd], _s.HuffAc[c.Ha], _s.FastAc[c.Ha], n, _s.Dequant[c.Tq]);
                                     IdctToPlane(c, i * c.H + x, j * c.V + y, data);
                                 }
                             }
@@ -1292,10 +1463,10 @@ internal ref struct JpegCore
         }
         else
         {
-            if (_scanN == 1)
+            if (_s.ScanN == 1)
             {
-                var n = _order[0];
-                var c = _comp[n];
+                var n = _s.Order[0];
+                var c = _s.Comp[n];
                 var w = (c.X + 7) >> 3;
                 var h = (c.Y + 7) >> 3;
                 for (var j = 0; j < h; ++j)
@@ -1303,10 +1474,10 @@ internal ref struct JpegCore
                     for (var i = 0; i < w; ++i)
                     {
                         var coeff = c.Coeff.AsSpan(64 * (i + j * c.CoeffW), 64);
-                        if (_specStart == 0)
-                            DecodeBlockProgDc(coeff, _huffDc[c.Hd], n);
+                        if (_s.SpecStart == 0)
+                            DecodeBlockProgDc(coeff, _s.HuffDc[c.Hd], n);
                         else
-                            DecodeBlockProgAc(coeff, _huffAc[c.Ha], _fastAc[c.Ha]);
+                            DecodeBlockProgAc(coeff, _s.HuffAc[c.Ha], _s.FastAc[c.Ha]);
                         if (!CheckRestart())
                             return;
                     }
@@ -1316,14 +1487,14 @@ internal ref struct JpegCore
             {
                 // Interleaved progressive scans carry DC only (spec: AC scans are
                 // always single-component).
-                for (var j = 0; j < _imgMcuY; ++j)
+                for (var j = 0; j < _s.McuY; ++j)
                 {
-                    for (var i = 0; i < _imgMcuX; ++i)
+                    for (var i = 0; i < _s.McuX; ++i)
                     {
-                        for (var k = 0; k < _scanN; ++k)
+                        for (var k = 0; k < _s.ScanN; ++k)
                         {
-                            var n = _order[k];
-                            var c = _comp[n];
+                            var n = _s.Order[k];
+                            var c = _s.Comp[n];
                             for (var y = 0; y < c.V; ++y)
                             {
                                 for (var x = 0; x < c.H; ++x)
@@ -1331,7 +1502,7 @@ internal ref struct JpegCore
                                     var x2 = i * c.H + x;
                                     var y2 = j * c.V + y;
                                     var coeff = c.Coeff.AsSpan(64 * (x2 + y2 * c.CoeffW), 64);
-                                    DecodeBlockProgDc(coeff, _huffDc[c.Hd], n);
+                                    DecodeBlockProgDc(coeff, _s.HuffDc[c.Hd], n);
                                 }
                             }
                         }
@@ -1345,58 +1516,76 @@ internal ref struct JpegCore
     }
 
     /// <summary>
-    /// Baseline, one scan that carries every component (interleaved, or the only component): entropy-decode a
-    /// unit, IDCT it into the strips, assemble what that completes, and go on. Same block order, restart handling
-    /// and salvage as <see cref="ParseEntropyCodedData"/>; the planes it would leave are what the strips hold at the
-    /// time, and what a scan never reaches is zero rows.
+    /// Where the streamed scan's entropy decoding starts, and the bit reader set up to go from there.
     /// </summary>
-    private void StreamScan<TSink>(ref TSink sink)
-        where TSink : IJpegRowSink, allows ref struct
+    private void BeginScan()
     {
-        // A single component is scanned on its own block grid (no MCU padding) and restarts count blocks; otherwise
-        // an MCU is the interleaved h×v blocks of every component. A unit is one row of either.
-        var single = ImgN == 1;
-        var mcusPerUnit = single ? (_comp[_order[0]].X + 7) >> 3 : _imgMcuX;
-
         // What a full decode does, narrowed to a region: entropy-decode from the unit the region starts in (found
         // through the restart markers, when there are any) to the one it ends in, and IDCT and assemble only the
         // units from _unitStart on. For a full decode _unitStart is 0, _unitEnd the frame's, and the seek is a no-op.
         var firstUnit = 0;
         var firstMcu = 0;
-        if (_region && _restartInterval != 0)
-            SeekToRestartInterval(mcusPerUnit, out firstUnit, out firstMcu);
+        if (_s.Region && _s.RestartInterval != 0)
+            SeekToRestartInterval(McusPerUnit(), out firstUnit, out firstMcu);
 
         Reset();
+        _s.ScanFirstUnit = firstUnit;
+        _s.ScanFirstMcu = firstMcu;
+        _s.ScanUnit = firstUnit;
+    }
+
+    // A single component is scanned on its own block grid (no MCU padding) and restarts count blocks; otherwise
+    // an MCU is the interleaved h×v blocks of every component. A unit is one row of either.
+    private readonly int McusPerUnit() => _s.ImgN == 1 ? (_s.Comp[_s.Order[0]].X + 7) >> 3 : _s.McuX;
+
+    /// <summary>
+    /// Baseline, one scan that carries every component (interleaved, or the only component): entropy-decode a
+    /// unit, IDCT it into the strips, assemble what that completes, and go on. Same block order, restart handling
+    /// and salvage as <see cref="ParseEntropyCodedData"/>; the planes it would leave are what the strips hold at the
+    /// time, and what a scan never reaches is zero rows. Returns false when the row limit stopped it, to go on at
+    /// the unit it was about to decode.
+    /// </summary>
+    private bool StreamScan<TSink>(ref TSink sink)
+        where TSink : IJpegRowSink, allows ref struct
+    {
+        var single = _s.ImgN == 1;
+        var mcusPerUnit = McusPerUnit();
+
         Span<short> data = stackalloc short[64];
-        for (var j = firstUnit; j < _unitEnd; ++j)
+        for (; _s.ScanUnit < _s.UnitEnd; ++_s.ScanUnit)
         {
+            if (Drain(ref sink))
+                return false;
+
+            var j = _s.ScanUnit;
+
             // Units above the region are decoded only to keep the bit stream in step: no strip rows, no IDCT.
-            var emit = j >= _unitStart;
+            var emit = j >= _s.UnitStart;
             if (emit)
                 BeginUnit();
-            ++_entropyUnits;
+            ++_s.EntropyUnits;
 
-            for (var i = j == firstUnit ? firstMcu : 0; i < mcusPerUnit; ++i)
+            for (var i = j == _s.ScanFirstUnit ? _s.ScanFirstMcu : 0; i < mcusPerUnit; ++i)
             {
                 if (single)
                 {
-                    var n = _order[0];
-                    var c = _comp[n];
-                    DecodeBlock(data, _huffDc[c.Hd], _huffAc[c.Ha], _fastAc[c.Ha], n, _dequant[c.Tq]);
+                    var n = _s.Order[0];
+                    var c = _s.Comp[n];
+                    DecodeBlock(data, _s.HuffDc[c.Hd], _s.HuffAc[c.Ha], _s.FastAc[c.Ha], n, _s.Dequant[c.Tq]);
                     if (emit && InColumns(c, i))
                         IdctToPlane(c, i, j, data);
                 }
                 else
                 {
-                    for (var k = 0; k < _scanN; ++k)
+                    for (var k = 0; k < _s.ScanN; ++k)
                     {
-                        var n = _order[k];
-                        var c = _comp[n];
+                        var n = _s.Order[k];
+                        var c = _s.Comp[n];
                         for (var y = 0; y < c.V; ++y)
                         {
                             for (var x = 0; x < c.H; ++x)
                             {
-                                DecodeBlock(data, _huffDc[c.Hd], _huffAc[c.Ha], _fastAc[c.Ha], n, _dequant[c.Tq]);
+                                DecodeBlock(data, _s.HuffDc[c.Hd], _s.HuffAc[c.Ha], _s.FastAc[c.Ha], n, _s.Dequant[c.Tq]);
                                 var bx = i * c.H + x;
                                 if (emit && InColumns(c, bx))
                                     IdctToPlane(c, bx, j * c.V + y, data);
@@ -1408,7 +1597,7 @@ internal ref struct JpegCore
                 if (!CheckRestart())
                 {
                     EndScanEarly(j, i + 1, ref sink);
-                    return;
+                    return true;
                 }
             }
 
@@ -1416,8 +1605,13 @@ internal ref struct JpegCore
                 EndUnit(j, ref sink);
         }
 
+        if (Drain(ref sink))
+            return false;
+
         // A region stops here, mid-stream: the rest of the scan, and whatever follows it, is not read. The marker
-        // loop that called this ends the decode when it finds the entropy data where a marker should be.
+        // loop ends the decode when it finds the entropy data where a marker should be.
+        AfterScan();
+        return true;
     }
 
     /// <summary>
@@ -1425,25 +1619,25 @@ internal ref struct JpegCore
     /// <paramref name="doneMcus"/>: its restart interval ran out without an RSTn, or the stream ended there. That is also how
     /// every scan with a restart interval that divides the image ends (the last interval's RSTn never comes), where
     /// nothing is left to zero. What the scan did not decode is zero in today's planes: the rest of this unit's
-    /// rows, and every unit below. (A region only has the units it reads to zero, and none at all when the scan
-    /// stopped before reaching them.)
+    /// rows, and every unit below, which <see cref="Stage.ScanZeros"/> pushes. (A region only has the units it reads
+    /// to zero, and none at all when the scan stopped before reaching them.)
     /// </summary>
     private void EndScanEarly<TSink>(int unit, int doneMcus, ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        if (unit >= _unitStart)
+        if (unit >= _s.UnitStart)
         {
-            for (var k = 0; k < ImgN; ++k)
+            for (var k = 0; k < _s.ImgN; ++k)
             {
-                var c = _comp[k];
-                var doneBlockCols = ImgN == 1 ? doneMcus : doneMcus * c.H;
-                ClearUnitColumns(c, unit, Math.Min(doneBlockCols * _blockSize, c.W2));
+                var c = _s.Comp[k];
+                var doneBlockCols = _s.ImgN == 1 ? doneMcus : doneMcus * c.H;
+                ClearUnitColumns(c, unit, Math.Min(doneBlockCols * _s.BlockSize, c.W2));
             }
 
             EndUnit(unit, ref sink);
         }
 
-        FlushZeroUnits(Math.Max(unit + 1, _unitStart), ref sink);
+        _s.Stage = Stage.ScanZeros;
     }
 
     /// <summary>
@@ -1465,12 +1659,12 @@ internal ref struct JpegCore
     {
         unit = 0;
         mcu = 0;
-        var interval = (int)((long)_unitStart * mcusPerUnit / _restartInterval);
+        var interval = (int)((long)_s.UnitStart * mcusPerUnit / _s.RestartInterval);
         if (interval == 0 || !TryFindRestartInterval(interval, out var at))
             return;
 
         _pos = at;
-        var start = (long)interval * _restartInterval; // the first MCU of that interval; <= the region's first
+        var start = (long)interval * _s.RestartInterval; // the first MCU of that interval; <= the region's first
         unit = (int)(start / mcusPerUnit);
         mcu = (int)(start % mcusPerUnit);
     }
@@ -1520,30 +1714,128 @@ internal ref struct JpegCore
     /// </summary>
     private bool ScanCoversEveryComponent()
     {
-        if (ImgN == 1)
-            return _scanN == 1;
-        if (_scanN != ImgN)
+        if (_s.ImgN == 1)
+            return _s.ScanN == 1;
+        if (_s.ScanN != _s.ImgN)
             return false;
 
         var seen = 0;
-        for (var i = 0; i < _scanN; ++i)
-            seen |= 1 << _order[i];
-        return seen == (1 << ImgN) - 1;
+        for (var i = 0; i < _s.ScanN; ++i)
+            seen |= 1 << _s.Order[i];
+        return seen == (1 << _s.ImgN) - 1;
     }
 
-    /// <summary>Progressive only: dequantize the accumulated coefficients and IDCT every block, a unit at a time.</summary>
-    private void FinishStreamed<TSink>(ref TSink sink)
+    /// <summary>
+    /// For a caller that cannot take rows back (<see cref="JpegRowReader"/>): whether this stream, streamed, would later
+    /// ask for <see cref="Outcome.Restart"/>. That is a baseline stream whose first scan carries every component, followed
+    /// by a further SOS, or by a JFIF or Adobe marker that changes the colour model. Nothing is entropy-decoded: the
+    /// bytes of the scan are skipped, and the markers behind it are followed as <see cref="ReadMarkers"/> follows them,
+    /// up to the first EOI (a second JPEG behind it, as an Ultra HDR gain map, is not looked at). The walk may look
+    /// further than a decode that salvages would, which only costs whole planes; the pixels are the same. An error on
+    /// the way is not thrown here: the decode meets it itself.
+    /// <para>Call on a core that has decoded nothing, and use it for nothing else. It rents no buffer.</para>
+    /// </summary>
+    internal bool LaterMarkersNeedWholePlanes()
+    {
+        try
+        {
+            DecodeHeader(ScanMode.Header);
+            if (_s.Progressive)
+                return false;
+
+            var m = (int)GetMarker();
+            while (m != 0xda)
+            {
+                if (m == 0xd9 || !WalkMarker(m))
+                    return false;
+                m = GetMarker();
+            }
+
+            ProcessScanHeader();
+            if (!ScanCoversEveryComponent())
+                return false; // the engine takes whole planes for this itself
+
+            var jfif = _s.Jfif;
+            var app14 = _s.App14ColorTransform;
+            if (!SkipEntropyData())
+                return false;
+
+            m = GetMarker();
+            while (m != 0xd9)
+            {
+                if (m == 0xda)
+                    return true;
+                if (!WalkMarker(m))
+                    break;
+                m = GetMarker();
+            }
+
+            return _s.Jfif != jfif || _s.App14ColorTransform != app14;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>One marker segment other than SOS and EOI; false where <see cref="ReadMarkers"/> stops or throws.</summary>
+    private bool WalkMarker(int m)
+    {
+        if (m != 0xdc)
+            return ProcessMarker(m);
+
+        var ld = Get16();
+        var nl = Get16();
+        return ld == 4 && nl == _s.ImgY;
+    }
+
+    /// <summary>
+    /// Moves to the first marker behind the scan header that is not part of the entropy data: stuffed bytes, fill bytes
+    /// and RSTn are passed over. False when the data ends first.
+    /// </summary>
+    private bool SkipEntropyData()
+    {
+        var p = _pos;
+        while (true)
+        {
+            var ff = _data.Slice(p).IndexOf((byte)0xFF);
+            if (ff < 0 || p + ff + 1 >= _data.Length)
+                return false;
+
+            p += ff;
+            var code = _data[p + 1];
+            if (code == 0x00 || code is >= 0xD0 and <= 0xD7)
+                p += 2;
+            else if (code == 0xFF)
+                p += 1;
+            else
+            {
+                _pos = p;
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Progressive only: dequantize the accumulated coefficients and IDCT every block, a unit at a time, from the
+    /// first one not yet pushed. Returns false when the row limit stopped it.
+    /// </summary>
+    private bool FinishStreamed<TSink>(ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
         EnsureStrips();
         Span<short> block = stackalloc short[64];
-        for (var u = _unitStart; u < _unitEnd; ++u)
+        while (_s.UnitsPushed < _s.UnitEnd)
         {
+            if (Drain(ref sink))
+                return false;
+
+            var u = _s.UnitsPushed;
             BeginUnit();
-            for (var n = 0; n < ImgN; ++n)
+            for (var n = 0; n < _s.ImgN; ++n)
             {
-                var c = _comp[n];
-                var dequant = _dequant[c.Tq];
+                var c = _s.Comp[n];
+                var dequant = _s.Dequant[c.Tq];
                 var w = (c.X + 7) >> 3;
                 var h = (c.Y + 7) >> 3;
 
@@ -1568,6 +1860,8 @@ internal ref struct JpegCore
 
             EndUnit(u, ref sink);
         }
+
+        return !Drain(ref sink);
     }
 
     /// <summary>
@@ -1578,10 +1872,10 @@ internal ref struct JpegCore
     private void FinishWholePlanes()
     {
         Span<short> block = stackalloc short[64];
-        for (var n = 0; n < ImgN; ++n)
+        for (var n = 0; n < _s.ImgN; ++n)
         {
-            var c = _comp[n];
-            var dequant = _dequant[c.Tq];
+            var c = _s.Comp[n];
+            var dequant = _s.Dequant[c.Tq];
             var w = (c.X + 7) >> 3;
             var h = (c.Y + 7) >> 3;
             for (var j = 0; j < h; ++j)
@@ -1603,11 +1897,11 @@ internal ref struct JpegCore
     /// </summary>
     private void IdctToPlane(Component c, int bx, int by, scoped ReadOnlySpan<short> data)
     {
-        var off = (by * _blockSize - c.StripBase) * c.Stride + (bx * _blockSize - c.ColBase);
-        if (_blockSize == 8)
+        var off = (by * _s.BlockSize - c.StripBase) * c.Stride + (bx * _s.BlockSize - c.ColBase);
+        if (_s.BlockSize == 8)
             JpegIdct.Idct8x8(c.Data!, off, c.Stride, data);
         else
-            JpegIdct.IdctReduced(c.Data!, off, c.Stride, data, _blockSize);
+            JpegIdct.IdctReduced(c.Data!, off, c.Stride, data, _s.BlockSize);
     }
 
     /// <summary>Whether block column <paramref name="bx"/> is one the strip holds (always, for a full decode).</summary>
@@ -1627,7 +1921,7 @@ internal ref struct JpegCore
             case 0xDD: // DRI
                 if (Get16() != 4)
                     return false;
-                _restartInterval = Get16();
+                _s.RestartInterval = Get16();
                 return true;
 
             case 0xDB: // DQT
@@ -1643,7 +1937,7 @@ internal ref struct JpegCore
                     if (t > 3)
                         return false;
                     for (var i = 0; i < 64; ++i)
-                        _dequant[t][Dezigzag[i]] = (ushort)(sixteen ? Get16() : Get8());
+                        _s.Dequant[t][Dezigzag[i]] = (ushort)(sixteen ? Get16() : Get8());
                     l -= sixteen ? 129 : 65;
                 }
 
@@ -1671,13 +1965,13 @@ internal ref struct JpegCore
                         return false;
                     l -= 17;
 
-                    var huff = tc == 0 ? _huffDc[th] : _huffAc[th];
+                    var huff = tc == 0 ? _s.HuffDc[th] : _s.HuffAc[th];
                     if (!huff.Build(sizes))
                         return false;
                     for (var i = 0; i < n; ++i)
                         huff.Values[i] = Get8();
                     if (tc != 0)
-                        huff.BuildFastAc(_fastAc[th]);
+                        huff.BuildFastAc(_s.FastAc[th]);
                     l -= n;
                 }
 
@@ -1705,7 +1999,7 @@ internal ref struct JpegCore
 
                 l -= 5;
                 if (ok)
-                    _jfif = true;
+                    _s.Jfif = true;
             }
             else if (m == 0xEE && l >= 12)
             {
@@ -1725,7 +2019,7 @@ internal ref struct JpegCore
                     Get8();  // version low byte
                     Get16(); // flags0
                     Get16(); // flags1
-                    _app14ColorTransform = Get8();
+                    _s.App14ColorTransform = Get8();
                     l -= 6;
                 }
             }
@@ -1740,51 +2034,51 @@ internal ref struct JpegCore
     private void ProcessScanHeader()
     {
         var ls = Get16();
-        _scanN = Get8();
-        if (_scanN < 1 || _scanN > 4 || _scanN > ImgN)
+        _s.ScanN = Get8();
+        if (_s.ScanN < 1 || _s.ScanN > 4 || _s.ScanN > _s.ImgN)
             throw Err("bad SOS component count");
-        if (ls != 6 + 2 * _scanN)
+        if (ls != 6 + 2 * _s.ScanN)
             throw Err("bad SOS len");
 
-        for (var i = 0; i < _scanN; ++i)
+        for (var i = 0; i < _s.ScanN; ++i)
         {
             int id = Get8();
             int q = Get8();
             int which;
-            for (which = 0; which < ImgN; ++which)
+            for (which = 0; which < _s.ImgN; ++which)
             {
-                if (_comp[which].Id == id)
+                if (_s.Comp[which].Id == id)
                     break;
             }
 
-            if (which == ImgN)
+            if (which == _s.ImgN)
                 throw Err("bad SOS component id");
-            _comp[which].Hd = q >> 4;
-            if (_comp[which].Hd > 3)
+            _s.Comp[which].Hd = q >> 4;
+            if (_s.Comp[which].Hd > 3)
                 throw Err("bad DC huff");
-            _comp[which].Ha = q & 15;
-            if (_comp[which].Ha > 3)
+            _s.Comp[which].Ha = q & 15;
+            if (_s.Comp[which].Ha > 3)
                 throw Err("bad AC huff");
-            _order[i] = which;
+            _s.Order[i] = which;
         }
 
-        _specStart = Get8();
-        _specEnd = Get8();
+        _s.SpecStart = Get8();
+        _s.SpecEnd = Get8();
         var aa = Get8();
-        _succHigh = aa >> 4;
-        _succLow = aa & 15;
-        if (_progressive)
+        _s.SuccHigh = aa >> 4;
+        _s.SuccLow = aa & 15;
+        if (_s.Progressive)
         {
-            if (_specStart > 63 || _specEnd > 63 || _specStart > _specEnd || _succHigh > 13 || _succLow > 13)
+            if (_s.SpecStart > 63 || _s.SpecEnd > 63 || _s.SpecStart > _s.SpecEnd || _s.SuccHigh > 13 || _s.SuccLow > 13)
                 throw Err("bad SOS");
         }
         else
         {
-            if (_specStart != 0)
+            if (_s.SpecStart != 0)
                 throw Err("bad SOS");
-            if (_succHigh != 0 || _succLow != 0)
+            if (_s.SuccHigh != 0 || _s.SuccLow != 0)
                 throw Err("bad SOS");
-            _specEnd = 63;
+            _s.SpecEnd = 63;
         }
     }
 
@@ -1796,29 +2090,29 @@ internal ref struct JpegCore
         var p = Get8();
         if (p != 8)
             throw Err("only 8-bit JPEG is supported");
-        ImgY = Get16();
-        if (ImgY == 0)
+        _s.ImgY = Get16();
+        if (_s.ImgY == 0)
             throw Err("no header height");
-        ImgX = Get16();
-        if (ImgX == 0)
+        _s.ImgX = Get16();
+        if (_s.ImgX == 0)
             throw Err("0 width");
-        if (ImgY > 1 << 24 || ImgX > 1 << 24)
+        if (_s.ImgY > 1 << 24 || _s.ImgX > 1 << 24)
             throw Err("too large");
         var c = Get8();
         if (c != 3 && c != 1 && c != 4)
             throw Err("bad component count");
-        ImgN = c;
-        if (lf != 8 + 3 * ImgN)
+        _s.ImgN = c;
+        if (lf != 8 + 3 * _s.ImgN)
             throw Err("bad SOF len");
 
-        _rgbCount = 0;
+        _s.RgbCount = 0;
         ReadOnlySpan<byte> rgbIds = "RGB"u8;
-        for (var i = 0; i < ImgN; ++i)
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            var comp = _comp[i];
+            var comp = _s.Comp[i];
             comp.Id = Get8();
-            if (ImgN == 3 && comp.Id == rgbIds[i])
-                ++_rgbCount;
+            if (_s.ImgN == 3 && comp.Id == rgbIds[i])
+                ++_s.RgbCount;
             var q = Get8();
             comp.H = q >> 4;
             if (comp.H == 0 || comp.H > 4)
@@ -1834,71 +2128,71 @@ internal ref struct JpegCore
         if (scan != ScanMode.Load)
             return;
 
-        if ((long)ImgX * ImgY * ImgN > int.MaxValue)
+        if ((long)_s.ImgX * _s.ImgY * _s.ImgN > int.MaxValue)
             throw Err("too large");
 
         var hMax = 1;
         var vMax = 1;
-        for (var i = 0; i < ImgN; ++i)
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            if (_comp[i].H > hMax)
-                hMax = _comp[i].H;
-            if (_comp[i].V > vMax)
-                vMax = _comp[i].V;
+            if (_s.Comp[i].H > hMax)
+                hMax = _s.Comp[i].H;
+            if (_s.Comp[i].V > vMax)
+                vMax = _s.Comp[i].V;
         }
 
-        for (var i = 0; i < ImgN; ++i)
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            if (hMax % _comp[i].H != 0)
+            if (hMax % _s.Comp[i].H != 0)
                 throw Err("bad H");
-            if (vMax % _comp[i].V != 0)
+            if (vMax % _s.Comp[i].V != 0)
                 throw Err("bad V");
         }
 
-        _imgHMax = hMax;
-        _imgVMax = vMax;
+        _s.HMax = hMax;
+        _s.VMax = vMax;
 
         // MCU geometry is dictated by the bitstream and stays full-resolution;
         // only the IDCT output tile (and therefore the planes) shrink with scale.
-        _imgMcuW = hMax * 8;
-        _imgMcuH = vMax * 8;
-        _imgMcuX = (ImgX + _imgMcuW - 1) / _imgMcuW;
-        _imgMcuY = (ImgY + _imgMcuH - 1) / _imgMcuH;
+        _s.McuW = hMax * 8;
+        _s.McuH = vMax * 8;
+        _s.McuX = (_s.ImgX + _s.McuW - 1) / _s.McuW;
+        _s.McuY = (_s.ImgY + _s.McuH - 1) / _s.McuH;
 
-        OutX = (ImgX + _scale - 1) / _scale;
-        OutY = (ImgY + _scale - 1) / _scale;
+        _s.OutX = (_s.ImgX + _s.Scale - 1) / _s.Scale;
+        _s.OutY = (_s.ImgY + _s.Scale - 1) / _s.Scale;
 
         // A unit is what one pass of the entropy decoder fills before the rows it completes are assembled:
         // an MCU row of an interleaved scan, a block row when the only component is scanned on its own grid.
-        _totalUnits = ImgN == 1 ? (ImgY + 7) >> 3 : _imgMcuY;
+        _s.TotalUnits = _s.ImgN == 1 ? (_s.ImgY + 7) >> 3 : _s.McuY;
 
         // The whole image, until SetRegion narrows it.
-        _unitStart = 0;
-        _unitEnd = _totalUnits;
-        _outEnd = OutY;
-        _cropX = 0;
-        _cropW = OutX;
+        _s.UnitStart = 0;
+        _s.UnitEnd = _s.TotalUnits;
+        _s.OutEnd = OutY;
+        _s.CropX = 0;
+        _s.CropW = OutX;
 
-        var b = _blockSize;
-        for (var i = 0; i < ImgN; ++i)
+        var b = _s.BlockSize;
+        for (var i = 0; i < _s.ImgN; ++i)
         {
-            var comp = _comp[i];
-            comp.X = (ImgX * comp.H + hMax - 1) / hMax;
-            comp.Y = (ImgY * comp.V + vMax - 1) / vMax;
-            comp.W2 = _imgMcuX * comp.H * b;
-            comp.H2 = _imgMcuY * comp.V * b;
+            var comp = _s.Comp[i];
+            comp.X = (_s.ImgX * comp.H + hMax - 1) / hMax;
+            comp.Y = (_s.ImgY * comp.V + vMax - 1) / vMax;
+            comp.W2 = _s.McuX * comp.H * b;
+            comp.H2 = _s.McuY * comp.V * b;
             if ((long)comp.W2 * comp.H2 > int.MaxValue)
                 throw Err("too large");
 
-            comp.UnitBlockRows = ImgN == 1 ? 1 : comp.V;
+            comp.UnitBlockRows = _s.ImgN == 1 ? 1 : comp.V;
 
             // No sample memory yet: strips (or, for the cases that cannot stream, whole planes) are
             // allocated when the first scan says which. See EnsureStrips / EnsurePlanes.
 
-            if (_progressive)
+            if (_s.Progressive)
             {
-                comp.CoeffW = _imgMcuX * comp.H;
-                comp.CoeffH = _imgMcuY * comp.V;
+                comp.CoeffW = _s.McuX * comp.H;
+                comp.CoeffH = _s.McuY * comp.V;
                 var coeffLen = (long)comp.CoeffW * comp.CoeffH * 64;
                 if (coeffLen > int.MaxValue)
                     throw Err("too large");
@@ -1910,8 +2204,8 @@ internal ref struct JpegCore
 
     private void DecodeHeader(ScanMode scan)
     {
-        _jfif = false;
-        _app14ColorTransform = -1;
+        _s.Jfif = false;
+        _s.App14ColorTransform = -1;
         _marker = 0xff;
         int m = GetMarker();
         if (m != 0xd8)
@@ -1931,7 +2225,7 @@ internal ref struct JpegCore
             }
         }
 
-        _progressive = m == 0xc2;
+        _s.Progressive = m == 0xc2;
         ProcessFrameHeader(scan);
     }
 
@@ -1958,49 +2252,45 @@ internal ref struct JpegCore
     }
 
     /// <summary>
-    /// The marker loop after the frame header. Returns false when the stream turned out not to stream (see
+    /// The marker loop after the frame header, from <c>_s.NextMarker</c> until something with a loop of its own
+    /// takes over (<see cref="Stage"/> says what). Returns false when the stream turned out not to stream (see
     /// <see cref="DecodeBody"/>); true otherwise, including when a bad marker made it stop early and salvage.
     /// </summary>
-    private bool DecodeJpegImage<TSink>(ref TSink sink)
+    private bool ReadMarkers<TSink>(ref TSink sink)
         where TSink : IJpegRowSink, allows ref struct
     {
-        int m = GetMarker();
+        int m = _s.NextMarker;
         while (m != 0xd9) // EOI
         {
             if (m == 0xda) // SOS
             {
                 ProcessScanHeader();
-                if (_streamedScan)
+                if (_s.StreamedScan)
                     return false; // a later scan overwrites the streamed one's blocks: needs whole planes
 
-                if (!_progressive && !_usePlanes)
+                if (!_s.Progressive && !_s.UsePlanes)
                 {
                     if (ScanCoversEveryComponent())
-                        _streaming = true;
+                        _s.Streaming = true;
                     else
-                        _usePlanes = true; // baseline scans that each carry part of the frame
+                        _s.UsePlanes = true; // baseline scans that each carry part of the frame
                 }
 
-                if (_usePlanes)
+                if (_s.UsePlanes)
                     EnsurePlanes();
 
-                if (_streaming)
+                if (_s.Streaming)
                 {
-                    _streamedScan = true;
+                    _s.StreamedScan = true;
                     EnsureStrips();
-                    StreamScan(ref sink);
-                }
-                else
-                {
-                    ParseEntropyCodedData();
+                    BeginScan();
+                    _s.Stage = Stage.Scan;
+                    return true;
                 }
 
-                if (_marker == 0xff)
-                    _marker = SkipJunkAtEnd();
-
-                m = GetMarker();
-                if (m >= 0xd0 && m <= 0xd7) // stray RSTn between scans
-                    m = GetMarker();
+                ParseEntropyCodedData();
+                AfterScan();
+                m = _s.NextMarker;
             }
             else if (m == 0xdc) // DNL
             {
@@ -2008,7 +2298,7 @@ internal ref struct JpegCore
                 var nl = Get16();
                 if (ld != 4)
                     throw Err("bad DNL len");
-                if (nl != ImgY)
+                if (nl != _s.ImgY)
                     throw Err("bad DNL height");
                 m = GetMarker();
             }
@@ -2016,32 +2306,45 @@ internal ref struct JpegCore
             {
                 // stb salvages the scans decoded so far when a marker goes bad
                 // after the header phase; mirror that (note: progressive data
-                // that never reaches Finish() stays a zeroed plane).
+                // that never reaches the finish stays a zeroed plane).
                 if (!ProcessMarker(m))
+                {
+                    _s.Stage = Stage.Complete;
                     return true;
+                }
+
                 m = GetMarker();
             }
         }
 
-        if (_progressive)
-            Finish(ref sink);
+        if (_s.Progressive && !_s.UsePlanes)
+        {
+            _s.Stage = Stage.Finish;
+            return true;
+        }
 
-        return true;
-    }
-
-    /// <summary>Progressive only: dequantize the accumulated coefficients and IDCT every block.</summary>
-    private void Finish<TSink>(ref TSink sink)
-        where TSink : IJpegRowSink, allows ref struct
-    {
-        if (_usePlanes)
+        if (_s.Progressive)
         {
             EnsurePlanes();
             FinishWholePlanes();
         }
-        else
-        {
-            FinishStreamed(ref sink);
-        }
+
+        _s.Stage = Stage.Complete;
+        return true;
+    }
+
+    /// <summary>After a scan: skips to the next marker and hands the marker loop its first.</summary>
+    private void AfterScan()
+    {
+        if (_marker == 0xff)
+            _marker = SkipJunkAtEnd();
+
+        int m = GetMarker();
+        if (m >= 0xd0 && m <= 0xd7) // stray RSTn between scans
+            m = GetMarker();
+
+        _s.NextMarker = m;
+        _s.Stage = Stage.Markers;
     }
 
     // ============================== helpers ==============================

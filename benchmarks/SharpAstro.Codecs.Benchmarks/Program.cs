@@ -28,6 +28,14 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --jpeg-rows-report --make=a.jpg
+        // then --jpeg-rows-report --file=a.jpg --all (see JpegRowsReport)
+        if (args.Length > 0 && args[0] == "--jpeg-rows-report")
+        {
+            Environment.Exit(JpegRowsReport.Run(args));
+            return;
+        }
+
         // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --heif-report [--runs=N]
         if (args.Length > 0 && args[0] == "--heif-report")
         {
