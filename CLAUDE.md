@@ -893,7 +893,19 @@ the component transform, bit for bit what the whole-plane reconstruction leaves 
 subband holds one row of code-blocks (`BlockDecoder` writes it through a negative `Subband.Offset`), and each resolution
 level above the lowest a ring of rows: 6 for the 9/7 (row `j` is last read at vertical step `j + 5`), 4 for the 5/3
 (`j + 3`). The vertical steps are `VerticalStep97`'s and `FilterColumns`' with row numbers taken modulo the ring, so
-a change to either belongs in both. The whole decodes do not use it: they are its reference.
+a change to either belongs in both. The whole decodes do not use it: they are the reference.
+
+**`Jpeg2000RowReader` (public, 4.14) is that engine for every component**, and the whole decode is its reference:
+`Jpeg2000RowReaderTests` compares every outcome with `Decode`'s and `DecodeRgba8`'s.
+
+- **What is held:** the rings and block-row windows above, the code-block bookkeeping, and a strip of 8 rows a component
+  into which a call copies each component's finished rows. The colour transform and the pixel passes (`LevelShiftInto`,
+  `WriteRgba8`) run over the strips, so they never write a row the wavelet still reads.
+- **When a ring row is released:** a row is handed out only after the last lifting step that reads or writes it has run
+  (`lag` rows after it arrived, 5 for the 9/7 and 3 for the 5/3), so the slot it takes over is finished with.
+- **`Open` refuses what `Decode` refuses**, through the same code (`PrepareRows`: boxes, headers, budget charges,
+  tier-2, the lone high-pass sample), so a new refusal in the whole decode belongs there too.
+- `tests/mutation/lists/jpeg2000-rows.py` holds its deliberate bugs; run two or three with `--only`.
 
 ### Registered with the facade in 3.16
 

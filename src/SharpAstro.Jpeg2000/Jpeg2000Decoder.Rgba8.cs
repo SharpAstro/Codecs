@@ -77,25 +77,38 @@ public static partial class Jpeg2000Decoder
         if (Jp2Reader.LooksLikeJp2(data))
         {
             var layout = Jp2Reader.Read(data);
-            if (layout.Colour is { EnumeratedColourSpace: Jp2EnumeratedColourSpace.Sycc }) return null;
+            if (IsSycc(layout.Colour)) return null;
             codestream = data.Slice(layout.CodestreamStart, layout.CodestreamLength);
         }
 
-        // Decided from the header, before a coded byte is decoded. The reader has already refused signed,
-        // subsampled and mixed-precision components, so component 0's depth is every component's.
+        // Decided from the header, before a coded byte is decoded.
         var header = CodestreamReader.Read(codestream);
-        var components = header.Siz.Components;
-        if (components.Length is not (1 or 3) || components[0].BitDepth != 8) return null;
-        if (requireOneComponent && components.Length != 1) return null;
+        if (!TakesRgba8(header)) return null;
+        if (requireOneComponent && header.Siz.Components.Length != 1) return null;
 
-        // One wavelet for every component, so the planes are all integers or all floats.
+        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, kept);
+    }
+
+    /// <summary>Whether a JP2 colour says the samples are YCbCr, which no RGBA path converts.</summary>
+    private static bool IsSycc(Jp2Colour? colour) => colour is { EnumeratedColourSpace: Jp2EnumeratedColourSpace.Sycc };
+
+    /// <summary>
+    /// Whether a codestream is 8-bit gray or RGB on one wavelet, so that the planes are all integers or all floats.
+    /// The reader has already refused signed, subsampled and mixed-precision components, so component 0's depth is
+    /// every component's.
+    /// </summary>
+    private static bool TakesRgba8(CodestreamHeader header)
+    {
+        var components = header.Siz.Components;
+        if (components.Length is not (1 or 3) || components[0].BitDepth != 8) return false;
+
         var transform = header.ComponentCoding[0].Transform;
         foreach (var coding in header.ComponentCoding)
         {
-            if (coding.Transform != transform) return null;
+            if (coding.Transform != transform) return false;
         }
 
-        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, kept);
+        return true;
     }
 
     /// <summary>
