@@ -124,6 +124,34 @@ public sealed class TiffPageMarkTests
         Marks(file.ToArray()).ShouldBe([(0, 2, true), (1, 2, true)]);
     }
 
+    /// <summary>
+    /// A disposal whose last writes fail is not tried again by a second one, which an <c>await using</c> makes after a disposal by hand: its
+    /// error would take the place of the first.
+    /// </summary>
+    [Fact]
+    public async Task ASecondDisposalAfterAFailedOneDoesNothing()
+    {
+        using var file = new FailingStream();
+        var writer = TiffWriter.Create(file);
+        await AddAsync(writer);
+
+        file.Fails = true;
+        await Should.ThrowAsync<IOException>(async () => await writer.DisposeAsync());
+        await writer.DisposeAsync();
+    }
+
+    private sealed class FailingStream : MemoryStream
+    {
+        public bool Fails { get; set; }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Fails) throw new IOException("The disk is full.");
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>Cancels once <see cref="WritesLeft"/> more writes are made.</summary>
     private sealed class CancellingStream(CancellationTokenSource cancellation) : MemoryStream
     {
