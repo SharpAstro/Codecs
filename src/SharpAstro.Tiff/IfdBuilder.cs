@@ -37,6 +37,27 @@ internal sealed class IfdBuilder
         _entries[tag] = (TiffFieldType.Rational, 1, bytes);
     }
 
+    /// <summary>Sets the simplest fraction that is <paramref name="value"/>: 150 is 150/1 and 149.6 is 748/5.</summary>
+    /// <remarks>
+    /// By continued fractions, each of which is nearer to the value than the one before: the first that is the same double is taken, or the last
+    /// that there is room for in 32 bits over 32 bits. What is less than nothing or no number is 0/1, and what is more than 32 bits hold is as
+    /// much as they do: so the conversion to them has it.
+    /// </remarks>
+    public void SetRational(ushort tag, double value)
+    {
+        var (numerator, denominator) = (Math.Floor(value), 1d);
+        var (before, rest) = ((Numerator: 1d, Denominator: 0d), value);
+        while (value is > 0 and < uint.MaxValue && numerator / denominator != value)
+        {
+            rest = 1 / (rest - Math.Floor(rest));
+            var next = (Numerator: Math.Floor(rest) * numerator + before.Numerator, Denominator: Math.Floor(rest) * denominator + before.Denominator);
+            if (!(next.Numerator <= uint.MaxValue && next.Denominator <= uint.MaxValue)) break;
+            before = (numerator, denominator);
+            (numerator, denominator) = next;
+        }
+        SetRational(tag, (uint)numerator, (uint)denominator);
+    }
+
     public void SetAscii(ushort tag, string value)
     {
         var bytes = new byte[Encoding.ASCII.GetByteCount(value) + 1]; // null-terminated
@@ -75,6 +96,12 @@ internal sealed class IfdBuilder
     {
         _entries[tag] = (TiffFieldType.Undefined, (uint)data.Length, data);
     }
+
+    /// <summary>
+    /// Where the value of <paramref name="tag"/> is, from the start of the directory, for one that fits into its entry: to write it again once
+    /// more is known.
+    /// </summary>
+    public long ValueOffset(ushort tag) => 2 + (_entries.Keys.Count(key => key < tag) * 12L) + 8;
 
     /// <summary>
     /// What <see cref="WriteAsync"/> writes after its alignment: the entry count, the entries, the NextIFD

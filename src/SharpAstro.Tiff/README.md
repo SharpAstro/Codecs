@@ -9,6 +9,8 @@ and written in order. That is also the most strips or tiles the writer holds, so
 that (one strip, the default, included) can be held whole.
 An 8-bit grey, RGB or RGBA PNG goes in through `AddPngPageAsync`, read a row at a time and written in strips of 64 rows;
 an interlaced PNG and one whose data ends early are refused.
+Each page says which one it is of how many (`NewSubfileType` and `PageNumber`), and its resolution is written as given, 149.6
+as 748/5, not rounded to whole pixels an inch.
 It writes classic TIFF only, not BigTIFF, so a file ends within 4 GiB (4,294,967,295 bytes): a page that would not fit
 is refused with an `InvalidOperationException`, and the pages added before it are kept.
 

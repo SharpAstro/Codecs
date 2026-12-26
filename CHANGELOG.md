@@ -14,6 +14,15 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.16
+
+**TIFF: each page says which one it is of how many, and the resolution is written as given.** No API change.
+
+- **Page marks.** `TiffWriter` writes `NewSubfileType` (254) and `PageNumber` (297) into every page: the first of three is page 0 of 3, and one of several. That is how TIFF 6.0 tells the pages of a document from the smaller copies of one picture; a reader that only follows the chain of directories sees what it saw. How many pages there are is filled in by `FlushAsync` or `DisposeAsync`, so nothing has to be known in advance, and pages may still be added after a flush. More pages than the tag's 16 bits hold are "not available", which TIFF writes as 0.
+- **Resolution.** `TiffPageOptions.DpiX` and `DpiY` were rounded to whole pixels an inch: 149.6 became 150, so a sheet of 36 inches came out as 35.9, and 0.4 became 0. They are written as the simplest fraction that is the number given now, 748/5. A whole number is written as before.
+
+A page's directory is 24 bytes longer than before. A consumer that compares files byte for byte has to renew what it compares with.
+
 ## 4.15
 
 **Raster: a band `CoverageMask` can move to another top (Codecs #151).** `CoverageMask.MoveTo(int top)` makes an existing mask hold the rows `top` to `top + Height - 1` of the picture, with its own array kept, so a page drawn band by band needs one mask instead of a new `float[width * height]` for every band. It throws `ArgumentOutOfRangeException` for a negative top or one above `int.MaxValue - Height`, and `InvalidOperationException` while the mask holds coverage that was not flushed. `PolygonRasterizer.FillInto` also no longer allocates on each call for its edge sort, so a warmed-up mask and rasterizer walk a page without allocating per band. Additive: no pixel of an existing call changes.
