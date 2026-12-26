@@ -13,11 +13,15 @@ namespace SharpAstro.Tiff;
 /// one as the source hands it out, and writes them in order. The source and the stream are only ever used by the
 /// flow of <see cref="AddPageAsync(IImageSource, TiffPageOptions?, CancellationToken)"/> itself, never at the
 /// same time, so neither has to be thread safe.
+/// <para>Each page says which one it is of how many (tags 254 and 297). How many there are is written when the file
+/// is flushed or disposed.</para>
 /// </remarks>
 public sealed class TiffWriter : IAsyncDisposable
 {
     private readonly TiffFileTarget _target;
     private int _pageCount;
+    // Where each page says that it is one of several, and of how many: written again once their number is known.
+    private readonly List<(long SubFileType, long PageCount)> _marks = [];
     private long _prevNextIfdPatchOffset = -1;
     private long _firstIfdOffset = -1;
     private bool _headerWritten;
@@ -80,6 +84,10 @@ public sealed class TiffWriter : IAsyncDisposable
 
         // Build IFD
         var ifd = BuildIfd(source, options, offsets, byteCounts);
+        var isNumbered = _pageCount <= ushort.MaxValue;
+        ifd.SetLong(TiffTag.SubFileType, 0);
+        // The first page is 0. That there are 0 of them is TIFF's word for a number that is not known.
+        if (isNumbered) ifd.SetShortArray(TiffTag.PageNumber, [(ushort)_pageCount, 0]);
 
         // Checked whole, so a directory is never half written; the chain is patched only after it is.
         _target.ThrowIfPastLimit(ifd.ByteLength, "The page's directory and its values");
@@ -98,7 +106,9 @@ public sealed class TiffWriter : IAsyncDisposable
             _firstIfdOffset = ifdOffset;
 
         _prevNextIfdPatchOffset = nextIfdPatchOffset;
+        _marks.Add((ifdOffset + ifd.ValueOffset(TiffTag.SubFileType), isNumbered ? ifdOffset + ifd.ValueOffset(TiffTag.PageNumber) + sizeof(ushort) : 0));
         _pageCount++;
+        _flushed = false; // there is something new to finish
     }
 
     private async Task WriteOneAtATimeAsync(IImageSource source, TiffPageOptions options,
@@ -249,8 +259,8 @@ public sealed class TiffWriter : IAsyncDisposable
         Array.Fill(sampleFormats, (ushort)options.SampleFormat);
         ifd.SetShortArray(TiffTag.SampleFormat, sampleFormats);
 
-        ifd.SetRational(TiffTag.XResolution, (uint)Math.Round(options.DpiX), 1);
-        ifd.SetRational(TiffTag.YResolution, (uint)Math.Round(options.DpiY), 1);
+        ifd.SetRational(TiffTag.XResolution, options.DpiX);
+        ifd.SetRational(TiffTag.YResolution, options.DpiY);
         ifd.SetShort(TiffTag.ResolutionUnit, (ushort)TiffResolutionUnit.Inch);
 
         if (options.Layout == TiffLayout.Tiled)
@@ -364,13 +374,24 @@ public sealed class TiffWriter : IAsyncDisposable
         await AddPageAsync(source, options, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Flush the TIFF header and finalize the IFD chain.</summary>
+    /// <summary>
+    /// Flush the TIFF header, finalize the IFD chain and say in each page how many there are. Pages can be added
+    /// after it, and are finished by the next one or by <see cref="DisposeAsync"/>.
+    /// </summary>
     public async Task FlushAsync(CancellationToken ct = default)
     {
         if (_flushed) return;
         _flushed = true;
 
         if (!_headerWritten || _firstIfdOffset < 0) return;
+
+        const uint pageOfSeveral = 2; // bit 1 of tag 254
+        foreach (var (subFileType, pageCount) in _marks)
+        {
+            if (_pageCount > 1) await _target.PatchUInt32Async(subFileType, pageOfSeveral, ct).ConfigureAwait(false);
+            // More than 16 bits hold stay unknown.
+            if (pageCount > 0 && _pageCount <= ushort.MaxValue) await _target.PatchUInt16Async(pageCount, (ushort)_pageCount, ct).ConfigureAwait(false);
+        }
 
         // Patch TIFF header: bytes 4-7 = offset to first IFD
         await _target.PatchUInt32Async(4, (uint)_firstIfdOffset, ct).ConfigureAwait(false);

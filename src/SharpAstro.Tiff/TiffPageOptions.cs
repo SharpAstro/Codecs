@@ -35,7 +35,14 @@ public sealed record TiffPageOptions
 
     /// <summary>See <see cref="SMinSampleValue"/>. Null = omit.</summary>
     public float? SMaxSampleValue { get; init; }
+
+    /// <summary>
+    /// Pixels an inch across and <see cref="DpiY">down</see> (tags 282 and 283), written as the simplest fraction that is
+    /// the number given: 149.6 as 748/5.
+    /// </summary>
     public double DpiX { get; init; } = 96.0;
+
+    /// <summary>See <see cref="DpiX"/>.</summary>
     public double DpiY { get; init; } = 96.0;
     public string? Artist { get; init; }
     public string? Software { get; init; }

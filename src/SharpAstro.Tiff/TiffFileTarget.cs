@@ -70,11 +70,24 @@ internal sealed class TiffFileTarget : IAsyncDisposable
     /// <summary>
     /// Seek to patchOffset, write a uint32, then return to the current end position.
     /// </summary>
-    public async Task PatchUInt32Async(long patchOffset, uint value, CancellationToken ct = default)
+    public Task PatchUInt32Async(long patchOffset, uint value, CancellationToken ct = default)
     {
-        var saved = _position;
         var buf = new byte[4];
         MemoryMarshal.Write(buf.AsSpan(), in value);
+        return PatchAsync(patchOffset, buf, ct);
+    }
+
+    /// <summary>The same for a uint16.</summary>
+    public Task PatchUInt16Async(long patchOffset, ushort value, CancellationToken ct = default)
+    {
+        var buf = new byte[2];
+        MemoryMarshal.Write(buf.AsSpan(), in value);
+        return PatchAsync(patchOffset, buf, ct);
+    }
+
+    private async Task PatchAsync(long patchOffset, byte[] buf, CancellationToken ct)
+    {
+        var saved = _position;
         _stream.Seek(patchOffset, SeekOrigin.Begin);
         await _stream.WriteAsync(buf, ct).ConfigureAwait(false);
         _position = saved;
