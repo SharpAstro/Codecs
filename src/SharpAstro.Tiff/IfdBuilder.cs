@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -39,23 +40,68 @@ internal sealed class IfdBuilder
 
     /// <summary>Sets the simplest fraction that is <paramref name="value"/>: 150 is 150/1 and 149.6 is 748/5.</summary>
     /// <remarks>
-    /// By continued fractions, each of which is nearer to the value than the one before: the first that is the same double is taken, or the last
-    /// that there is room for in 32 bits over 32 bits. What is less than nothing or no number is 0/1, and what is more than 32 bits hold is as
-    /// much as they do: so the conversion to them has it.
+    /// A fraction is the value when its quotient is the same double. The simplest one that is lies on the way the continued fraction of the value
+    /// goes: at a convergent or at one of the steps from one to the next. The way is walked in whole numbers, exactly, as doubles lose it after a
+    /// few terms. If 32 bits over 32 bits hold none, the last convergent they hold is taken. What is less than nothing or no number is 0/1, and
+    /// what is more than 32 bits hold is as much as they do: so the conversion to them has it.
     /// </remarks>
     public void SetRational(ushort tag, double value)
     {
-        var (numerator, denominator) = (Math.Floor(value), 1d);
-        var (before, rest) = ((Numerator: 1d, Denominator: 0d), value);
-        while (value is > 0 and < uint.MaxValue && numerator / denominator != value)
+        if (!(value is > 0 and < uint.MaxValue))
         {
-            rest = 1 / (rest - Math.Floor(rest));
-            var next = (Numerator: Math.Floor(rest) * numerator + before.Numerator, Denominator: Math.Floor(rest) * denominator + before.Denominator);
-            if (!(next.Numerator <= uint.MaxValue && next.Denominator <= uint.MaxValue)) break;
-            before = (numerator, denominator);
-            (numerator, denominator) = next;
+            SetRational(tag, (uint)Math.Floor(value), 1);
+            return;
         }
-        SetRational(tag, (uint)numerator, (uint)denominator);
+
+        // The value as x over y, with no rounding.
+        var bits = BitConverter.DoubleToInt64Bits(value);
+        var exponent = (int)(bits >> 52);
+        var mantissa = bits & ((1L << 52) - 1);
+        if (exponent == 0) exponent = 1;
+        else mantissa |= 1L << 52;
+        exponent -= 1075;
+        var x = (BigInteger)mantissa << Math.Max(exponent, 0);
+        var y = BigInteger.One << Math.Max(-exponent, 0);
+
+        // The two convergents before the one to come.
+        var (before, last) = ((Numerator: 0L, Denominator: 1L), (Numerator: 1L, Denominator: 0L));
+        while (!y.IsZero)
+        {
+            var (term, remainder) = BigInteger.DivRem(x, y);
+            // How many steps from the one before towards the next there is room for.
+            var room = term;
+            if (last.Numerator > 0) room = BigInteger.Min(room, (uint.MaxValue - before.Numerator) / last.Numerator);
+            if (last.Denominator > 0) room = BigInteger.Min(room, (uint.MaxValue - before.Denominator) / last.Denominator);
+
+            var high = (long)room;
+            if (high > 0 && IsValue(high))
+            {
+                // Each step is nearer to the value than the one before, so the first that is it is found by halving.
+                var low = 1L;
+                while (low < high)
+                {
+                    var middle = low + ((high - low) / 2);
+                    if (IsValue(middle)) high = middle;
+                    else low = middle + 1;
+                }
+                var (numerator, denominator) = Step(high);
+                SetRational(tag, (uint)numerator, (uint)denominator);
+                return;
+            }
+            if (room < term) break;
+
+            (before, last) = (last, Step(high));
+            (x, y) = (y, remainder);
+        }
+        SetRational(tag, (uint)last.Numerator, (uint)last.Denominator);
+
+        (long Numerator, long Denominator) Step(long steps) => ((steps * last.Numerator) + before.Numerator, (steps * last.Denominator) + before.Denominator);
+
+        bool IsValue(long steps)
+        {
+            var (numerator, denominator) = Step(steps);
+            return (double)numerator / denominator == value;
+        }
     }
 
     public void SetAscii(ushort tag, string value)
