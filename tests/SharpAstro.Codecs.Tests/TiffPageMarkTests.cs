@@ -193,13 +193,13 @@ public sealed class TiffPageMarkTests
         }
     }
 
-    /// <summary>A number that is no simple fraction is as near as two of 32 bits come, which is nearer than a reader's own.</summary>
+    /// <summary>A number that is no simple fraction is written within a billionth of itself.</summary>
     [Theory]
     [InlineData(Math.PI * 100)]
     [InlineData(1234.5678901234567)]
     [InlineData(1e-5 * Math.E)]
     [InlineData(4294967290.6)]
-    public async Task AnyResolutionIsAsNearAsItCanBe(double dpi)
+    public async Task AnyResolutionIsWrittenWithinABillionth(double dpi)
     {
         using var file = new MemoryStream();
         await using (var writer = TiffWriter.Create(file)) await AddAsync(writer, Grey with { DpiX = dpi });
