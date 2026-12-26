@@ -20,6 +20,7 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
 
 - **Page marks.** `TiffWriter` writes `NewSubfileType` (254) and `PageNumber` (297) into every page: the first of three is page 0 of 3, and one of several. That is how TIFF 6.0 tells the pages of a document from the smaller copies of one picture; a reader that only follows the chain of directories sees what it saw. How many pages there are is filled in by `FlushAsync` or `DisposeAsync`, so nothing has to be known in advance, and pages may still be added after a flush. More pages than the tag's 16 bits hold are "not available", which TIFF writes as 0.
 - **Resolution.** `TiffPageOptions.DpiX` and `DpiY` were rounded to whole pixels an inch: 149.6 became 150, so a sheet of 36 inches came out as 35.9, and 0.4 became 0. They are written as the simplest fraction that is the number given now, 748/5. A whole number is written as before.
+- **A cancelled flush.** A `FlushAsync` that was cancelled counted as done, so closing the writer did not finish the file, and no reader found a page in it. `DisposeAsync` makes up for it now, and it closes the file also when its last writes fail.
 
 A page's directory is 24 bytes longer than before. A consumer that compares files byte for byte has to renew what it compares with.
 
