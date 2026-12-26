@@ -26,6 +26,7 @@ public sealed class TiffWriter : IAsyncDisposable
     private long _firstIfdOffset = -1;
     private bool _headerWritten;
     private bool _flushed;
+    private bool _disposed;
 
     /// <summary>
     /// How many segments of a page are compressed at once, which is also how many the writer holds. 1 is the
@@ -407,6 +408,11 @@ public sealed class TiffWriter : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Once only, also when it failed: the file is closed then, and a second try would throw about that
+        // instead of letting the first error be seen.
+        if (_disposed) return;
+        _disposed = true;
+
         try
         {
             await FlushAsync().ConfigureAwait(false);
