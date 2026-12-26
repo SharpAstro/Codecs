@@ -78,7 +78,7 @@ public sealed class TiffPageMarkTests
         await using (var writer = TiffWriter.Create(file))
         {
             await AddAsync(writer);
-            await writer.FlushAsync();
+            await writer.FlushAsync(TestContext.Current.CancellationToken);
             Marks(file.ToArray()).ShouldBe([(0, 1, false)]);
 
             await AddAsync(writer);
@@ -100,6 +100,44 @@ public sealed class TiffPageMarkTests
         Marks(file.ToArray()).ShouldBe([(0, 2, true), (1, 2, true)]);
     }
 
+    /// <summary>
+    /// A flush that is stopped part-way is finished by the disposal. What it leaves once its first write is made can be read already, as that
+    /// write says where the first page is.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ACancelledFlushIsFinishedLater(int writes)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var file = new CancellingStream(cancellation);
+        await using (var writer = TiffWriter.Create(file))
+        {
+            await AddAsync(writer);
+            await AddAsync(writer);
+
+            file.WritesLeft = writes;
+            if (writes == 0) await cancellation.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => writer.FlushAsync(cancellation.Token));
+            if (writes > 0) TiffReader.Read(file.ToArray()).Pages.Count.ShouldBe(2);
+        }
+        Marks(file.ToArray()).ShouldBe([(0, 2, true), (1, 2, true)]);
+    }
+
+    /// <summary>Cancels once <see cref="WritesLeft"/> more writes are made.</summary>
+    private sealed class CancellingStream(CancellationTokenSource cancellation) : MemoryStream
+    {
+        public int WritesLeft { get; set; } = int.MaxValue;
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer.Span);
+            if (--WritesLeft == 0) cancellation.Cancel();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>The numbers have 16 bits. That there are more pages than those hold is "not available", and a page past them has no number rather than a wrong one.</summary>
     [Fact]
     public async Task MorePagesThanTheirNumbersHold()
@@ -107,7 +145,12 @@ public sealed class TiffPageMarkTests
         const int pages = ushort.MaxValue + 2;
         using var file = new MemoryStream();
         await using (var writer = TiffWriter.Create(file))
-            for (var page = 0; page < pages; page++) await AddAsync(writer);
+            for (var page = 0; page < pages; page++)
+            {
+                // The first ones are told how many they are while that still fits, and have to be told again.
+                if (page == ushort.MaxValue) await writer.FlushAsync(TestContext.Current.CancellationToken);
+                await AddAsync(writer);
+            }
 
         var marks = Marks(file.ToArray());
         marks.Count.ShouldBe(pages);
@@ -124,6 +167,7 @@ public sealed class TiffPageMarkTests
     [InlineData(0.25, 1, 4)]
     [InlineData(299.9994, 1499997, 5000)] // what a PNG makes of 300, in whole pixels a metre
     [InlineData(3000002 / 3000001d, 3000002, 3000001)] // and not one that comes nearer to what the double is behind its last digit
+    [InlineData(699.8720664321734, 3947052396, 5639677)] // a fraction that is it past the convergents which only come near
     // What is no resolution, and what has more than there is room for.
     [InlineData(0, 0, 1)]
     [InlineData(-96, 0, 1)]

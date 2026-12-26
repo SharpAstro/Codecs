@@ -381,30 +381,41 @@ public sealed class TiffWriter : IAsyncDisposable
     public async Task FlushAsync(CancellationToken ct = default)
     {
         if (_flushed) return;
-        _flushed = true;
 
-        if (!_headerWritten || _firstIfdOffset < 0) return;
+        if (!_headerWritten || _firstIfdOffset < 0)
+        {
+            _flushed = true;
+            return;
+        }
+
+        // Patch TIFF header: bytes 4-7 = offset to first IFD. Before the marks, so that a flush that stops among
+        // them leaves a file that can be read.
+        await _target.PatchUInt32Async(4, (uint)_firstIfdOffset, ct).ConfigureAwait(false);
 
         const uint pageOfSeveral = 2; // bit 1 of tag 254
         foreach (var (subFileType, pageCount) in _marks)
         {
             if (_pageCount > 1) await _target.PatchUInt32Async(subFileType, pageOfSeveral, ct).ConfigureAwait(false);
-            // More than 16 bits hold stay unknown.
-            if (pageCount > 0 && _pageCount <= ushort.MaxValue) await _target.PatchUInt16Async(pageCount, (ushort)_pageCount, ct).ConfigureAwait(false);
+            // More than 16 bits hold are unknown, 0: also in a page that an earlier flush gave a number of them.
+            if (pageCount > 0) await _target.PatchUInt16Async(pageCount, (ushort)(_pageCount <= ushort.MaxValue ? _pageCount : 0), ct).ConfigureAwait(false);
         }
-
-        // Patch TIFF header: bytes 4-7 = offset to first IFD
-        await _target.PatchUInt32Async(4, (uint)_firstIfdOffset, ct).ConfigureAwait(false);
 
         // Last page's NextIFD is already 0 (written by IfdBuilder)
         await _target.FlushAsync(ct).ConfigureAwait(false);
+        _flushed = true; // only once it is all written, so that DisposeAsync finishes a flush that was stopped
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (!_flushed)
+        try
+        {
             await FlushAsync().ConfigureAwait(false);
-        await _target.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when the flush fails, so that a file is not left open.
+            await _target.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private async Task EnsureHeaderAsync(CancellationToken ct)
