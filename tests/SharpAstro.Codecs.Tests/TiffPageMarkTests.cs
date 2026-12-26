@@ -123,7 +123,7 @@ public sealed class TiffPageMarkTests
     [InlineData(300000 / 1001d, 300000, 1001)]
     [InlineData(0.25, 1, 4)]
     [InlineData(299.9994, 1499997, 5000)] // what a PNG makes of 300, in whole pixels a metre
-    [InlineData(1234567.8, 6172839, 5)] // and not one that is nearer to the last bit of the double
+    [InlineData(3000002 / 3000001d, 3000002, 3000001)] // and not one that comes nearer to what the double is behind its last digit
     // What is no resolution, and what has more than there is room for.
     [InlineData(0, 0, 1)]
     [InlineData(-96, 0, 1)]
