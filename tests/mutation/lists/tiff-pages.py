@@ -15,7 +15,7 @@ M = [
  ('pages: a single one is one of several', W, 'codecs', 'if (_pageCount > 1) await', 'if (_pageCount > 0) await'),
  ('pages: those added after a flush are not finished', W, 'codecs', '_flushed = false; // there is something new to finish', ''),
  ('pages: the place of a mark is that of the entry behind it', B, 'codecs', '_entries.Keys.Count(key => key < tag)', '_entries.Keys.Count(key => key <= tag)'),
- ('resolution: whole pixels an inch only', B, 'codecs', 'while (!y.IsZero)', 'while (y.IsZero)'),
+ ('resolution: whole pixels an inch only', B, 'codecs', 'if (!(value is > 0 and < uint.MaxValue))', 'if (!(value is > 0 and < uint.MaxValue) || value > 0)'),
  ('resolution: convergents only', B, 'codecs', 'while (low < high)', 'while (low < 0)'),
  ('resolution: does not stop at the number given', B, 'codecs', 'return (double)numerator / denominator == value;', 'return false;'),
  ('resolution: a step forgets the one before', B, 'codecs', '(before, last) = (last, Step(high));', 'last = Step(high);'),
