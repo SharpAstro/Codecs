@@ -688,7 +688,8 @@ everything outside it throws `NotSupportedException` naming the feature *and the
 any number of 1-to-16-bit unsigned components of one precision with no subsampling, one tile, one
 tile-part, any number of quality layers, maximal precincts, any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL; 3.44, Codecs #112, with an Internet Archive scan fixture), no code-block style flags; 5/3 with
 no quantization or 9/7 with scalar quantization (derived or expounded), RCT or ICT when COD asks;
-COC/QCC in the main header; a raw codestream, or a JP2 file with no `pclr`, `cmap` or `cdef` box.
+COC/QCC in the main header, COD/COC/QCD/QCC in the tile-part header (the headers of any number of tiles are read;
+more than one tile or tile-part is refused by `RequireSingleTile`); a raw codestream, or a JP2 file with no `pclr`, `cmap` or `cdef` box.
 
 ```
 Jpeg2000Decoder      (public: Decode(codestream or JP2[, reduce]) / ReductionFor / IsCodestream / IsJp2;

@@ -203,12 +203,12 @@ public static partial class Jpeg2000Decoder
             colour = layout.Colour;
         }
 
-        var header = CodestreamReader.Read(codestream);
+        var header = CodestreamReader.ReadDecodable(codestream);
         var siz = header.Siz;
-        var levels = int.MaxValue;
-        foreach (var coding in header.ComponentCoding) levels = Math.Min(levels, coding.DecompositionLevels);
 
-        return new Jpeg2000Info(siz.Width, siz.Height, siz.Components.Length, siz.Components[0].BitDepth, levels, colour)
+        return new Jpeg2000Info(
+            siz.Width, siz.Height, siz.Components.Length, siz.Components[0].BitDepth, header.MinimumDecompositionLevels,
+            colour)
         {
             Region = new Rect(siz.X0, siz.Y0, siz.X1, siz.Y1),
         };
@@ -263,7 +263,7 @@ public static partial class Jpeg2000Decoder
         ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats? stats = null, DecodeArrays? kept = null)
     {
         var tHeader = stats is null ? 0 : Stopwatch.GetTimestamp();
-        var header = CodestreamReader.Read(data);
+        var header = CodestreamReader.ReadDecodable(data);
         var planes = DecodePlanes(data, header, reduce, stats, tHeader, deferIct: false, kept);
 
         var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
@@ -291,12 +291,7 @@ public static partial class Jpeg2000Decoder
     /// decomposition levels (COC), and every component must come out the same size, so the reduction is capped by the
     /// one with the fewest.
     /// </summary>
-    private static int CapReduce(CodestreamHeader header, int reduce)
-    {
-        var levels = int.MaxValue;
-        foreach (var coding in header.ComponentCoding) levels = Math.Min(levels, coding.DecompositionLevels);
-        return Math.Min(reduce, levels);
-    }
+    private static int CapReduce(CodestreamHeader header, int reduce) => Math.Min(reduce, header.MinimumDecompositionLevels);
 
     /// <summary>One decode's sample allowance, scaled to the declared image.</summary>
     private static Jpeg2000SampleBudget NewBudget(SizMarker siz) =>

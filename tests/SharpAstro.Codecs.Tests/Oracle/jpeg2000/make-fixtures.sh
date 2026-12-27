@@ -199,28 +199,11 @@ source_extension() {
     esac
 }
 
-echo "[jpeg2000 fixtures] writing to $OUT"
-for spec in "${FIXTURES[@]}"; do
-    IFS='|' read -r name pattern w h extra <<< "$spec"
-    selected "$name" || continue
-    ext="$(source_extension "$pattern")"
-    src="$OUT/$name.$ext"
-    # opj_compress picks its container from the output name: .jp2 wraps the
-    # codestream in the JP2 file format, .j2k writes it bare.
-    container=j2k
-    case "$name" in jp2-*) container=jp2 ;; esac
-    j2k="$OUT/$name.$container"
-
-    "$PY" "$HERE/gen-sources.py" "$src" "$pattern" "$w" "$h"
-    # shellcheck disable=SC2086 -- $extra is a deliberate argument list.
-    "$COMPRESS" -i "$src" -o "$j2k" $extra > /dev/null 2>&1
-
-    # Verify the lossless claim rather than trusting the flag. If OpenJPEG's
-    # own decoder does not reproduce the source byte-for-byte then the fixture
-    # is not a valid expected-output pair, and committing it would bake a wrong
-    # answer into a test that asserts exact equality.
-    "$DECOMPRESS" -i "$j2k" -o "$SCRATCH/rt.$ext" > /dev/null 2>&1
-    "$PY" - "$src" "$SCRATCH/rt.$ext" <<'PYEOF'
+# Fails unless opj_decompress gives back the PGM or PPM source byte for byte.
+verify_pnm() {
+    local ext="${2##*.}"
+    "$DECOMPRESS" -i "$1" -o "$SCRATCH/rt.$ext" > /dev/null 2>&1
+    "$PY" - "$2" "$SCRATCH/rt.$ext" <<'PYEOF'
 import sys
 
 def payload(path):
@@ -243,6 +226,29 @@ a, b_ = payload(sys.argv[1]), payload(sys.argv[2])
 if a != b_:
     sys.exit("    NOT LOSSLESS -- refusing to commit this fixture")
 PYEOF
+}
+
+echo "[jpeg2000 fixtures] writing to $OUT"
+for spec in "${FIXTURES[@]}"; do
+    IFS='|' read -r name pattern w h extra <<< "$spec"
+    selected "$name" || continue
+    ext="$(source_extension "$pattern")"
+    src="$OUT/$name.$ext"
+    # opj_compress picks its container from the output name: .jp2 wraps the
+    # codestream in the JP2 file format, .j2k writes it bare.
+    container=j2k
+    case "$name" in jp2-*) container=jp2 ;; esac
+    j2k="$OUT/$name.$container"
+
+    "$PY" "$HERE/gen-sources.py" "$src" "$pattern" "$w" "$h"
+    # shellcheck disable=SC2086 -- $extra is a deliberate argument list.
+    "$COMPRESS" -i "$src" -o "$j2k" $extra > /dev/null 2>&1
+
+    # Verify the lossless claim rather than trusting the flag. If OpenJPEG's
+    # own decoder does not reproduce the source byte-for-byte then the fixture
+    # is not a valid expected-output pair, and committing it would bake a wrong
+    # answer into a test that asserts exact equality.
+    verify_pnm "$j2k" "$src"
     printf '  %-24s %6s bytes  %s\n' "$name.$container" "$(wc -c < "$j2k")" "${extra:-(defaults)}"
 done
 
@@ -310,6 +316,119 @@ PYEOF
     printf '  %-24s %6s bytes\n' "$IA_CROP.jp2" "$(wc -c < "$crop")"
 fi
 
+
+# Tiled codestreams (Codecs #160), in folders of their own: the tests that walk the folders above assume one tile.
+# Each of the exact ones keeps its source beside it and is verified lossless here. opj_compress's switches: -t w,h
+# the tile size, -T x,y the tile grid's origin, -d x,y the image origin, -TP R|L|C tile-parts.
+TILES_OUT="$HERE/../../Fixtures/jpeg2000-tiles"
+TILES_LOSSY_OUT="$HERE/../../Fixtures/jpeg2000-tiles-lossy"
+mkdir -p "$TILES_OUT" "$TILES_LOSSY_OUT"
+echo "[jpeg2000 fixtures] writing tiled codestreams to $TILES_OUT"
+
+# name | pattern | w | h | extra opj_compress args
+TILES=(
+    # Does not divide evenly: the right and bottom tiles are narrower.
+    "tiles-gray37x23|struct|37|23|-t 16,16 -n 3"
+    "tiles-rgb37x23|rgbstruct|37|23|-t 16,16 -n 3"
+    # Image and tile grid origins, so tiles start at odd coordinates.
+    "tiles-origin33x21|struct|33|21|-t 11,7 -n 3 -d 3,5 -T 1,2"
+    # The last tile is one sample wide at an odd coordinate, and its lower levels are empty.
+    "tiles-lone12x16|struct|12|16|-t 11,8 -n 3"
+    "tiles-layers-tpl|noise|64|64|-t 32,32 -TP L -p RPCL -b 8,8 -r 10,1"
+    "tiles-tpr37x23|struct|37|23|-t 16,16 -n 3 -TP R"
+    "tiles-jp2-rgb|rgbstruct|64|64|-t 32,32"
+)
+for spec in "${TILES[@]}"; do
+    IFS='|' read -r name pattern w h extra <<< "$spec"
+    selected "$name" || continue
+    src="$TILES_OUT/$name.$(source_extension "$pattern")"
+    case "$name" in tiles-jp2-*) container=jp2 ;; *) container=j2k ;; esac
+    out="$TILES_OUT/$name.$container"
+    "$PY" "$HERE/gen-sources.py" "$src" "$pattern" "$w" "$h" > /dev/null
+    # shellcheck disable=SC2086 -- $extra is a deliberate argument list.
+    "$COMPRESS" -i "$src" -o "$out" $extra > /dev/null 2>&1
+    verify_pnm "$out" "$src"
+    printf '  %-28s %6s bytes  %s\n' "$name.$container" "$(wc -c < "$out")" "$extra"
+done
+
+# Four components, planar, as a .raw (see below).
+if selected tiles-planar4; then
+    "$PY" "$HERE/gen-sources.py" "$TILES_OUT/tiles-planar4.raw" planar4 40 24 > /dev/null
+    "$COMPRESS" -i "$TILES_OUT/tiles-planar4.raw" -o "$TILES_OUT/tiles-planar4.j2k" -F 40,24,4,8,u -mct 0 -t 16,16 -n 3 > /dev/null 2>&1
+    "$DECOMPRESS" -i "$TILES_OUT/tiles-planar4.j2k" -o "$SCRATCH/rt.raw" > /dev/null 2>&1
+    cmp -s "$TILES_OUT/tiles-planar4.raw" "$SCRATCH/rt.raw" || { echo "    tiles-planar4 NOT LOSSLESS -- refusing to commit it" >&2; exit 1; }
+    printf '  %-28s %6s bytes\n' tiles-planar4.j2k "$(wc -c < "$TILES_OUT/tiles-planar4.j2k")"
+fi
+
+# What opj_compress cannot write, spliced from its runs by splice-tiles.py (T.800 Annex A), then verified like
+# the rest. Name, pattern, width, height, the main run's arguments, the donor run's ('-' for none), splice mode,
+# and the tile grafted.
+SPLICED=(
+    # The -TP R file with its tile-parts interleaved across the tiles.
+    "tiles-interleaved|struct|37|23|-t 16,16 -n 3 -TP R|-|interleave|-"
+    # Tile 1 has a COD and QCD of its own: fewer levels, smaller code-blocks, two layers.
+    "tiles-own-cod|struct|37|23|-t 16,16 -n 3|-t 16,16 -n 2 -b 8,8 -r 4,1|graft|1"
+    # Tile 1's COD and QCD are the main header's, and a COC and QCC per component say what its data really is.
+    "tiles-own-coc-qcc|rgbstruct|37|23|-t 16,16 -n 3|-t 16,16 -n 2 -b 8,8|graft-components|1"
+    # Tile 1 has no component transform; the others have RCT.
+    "tiles-mct-mix|rgbstruct|37|23|-t 16,16 -n 3|-t 16,16 -n 3 -mct 0|graft|1"
+    # One tile whose own COD and QCD differ from the main header's: nothing about it is tiled but the overrides.
+    "tiles-single-own-cod|struct|37|23|-n 3|-n 2 -b 8,8 -r 4,1|graft|0"
+)
+for spec in "${SPLICED[@]}"; do
+    IFS='|' read -r name pattern w h extra donor mode tile <<< "$spec"
+    selected "$name" || continue
+    src="$TILES_OUT/$name.$(source_extension "$pattern")"
+    out="$TILES_OUT/$name.j2k"
+    "$PY" "$HERE/gen-sources.py" "$src" "$pattern" "$w" "$h" > /dev/null
+    # shellcheck disable=SC2086
+    "$COMPRESS" -i "$src" -o "$SCRATCH/main.j2k" $extra > /dev/null 2>&1
+    if [ "$mode" = interleave ]; then
+        "$PY" "$HERE/splice-tiles.py" interleave "$SCRATCH/main.j2k" "$out"
+    else
+        # shellcheck disable=SC2086
+        "$COMPRESS" -i "$src" -o "$SCRATCH/donor.j2k" $donor > /dev/null 2>&1
+        "$PY" "$HERE/splice-tiles.py" "$mode" "$SCRATCH/main.j2k" "$SCRATCH/donor.j2k" "$tile" "$out"
+    fi
+    verify_pnm "$out" "$src"
+    printf '  %-28s %6s bytes  %s\n' "$name.j2k" "$(wc -c < "$out")" "$mode"
+done
+
+echo "[jpeg2000 fixtures] writing lossy tiled codestreams to $TILES_LOSSY_OUT"
+
+# name | pattern | w | h | extra. Lossy, so no source is committed and the tests compare with opj_decompress.
+TILES_LOSSY=(
+    "tiles97-gray37x23|struct|37|23|-I -t 16,16 -n 3"
+    "tiles97-rgb37x23|rgbstruct|37|23|-I -t 16,16 -n 3"
+)
+for spec in "${TILES_LOSSY[@]}"; do
+    IFS='|' read -r name pattern w h extra <<< "$spec"
+    selected "$name" || continue
+    src="$SCRATCH/$name.$(source_extension "$pattern")"
+    out="$TILES_LOSSY_OUT/$name.j2k"
+    "$PY" "$HERE/gen-sources.py" "$src" "$pattern" "$w" "$h" > /dev/null
+    # shellcheck disable=SC2086
+    "$COMPRESS" -i "$src" -o "$out" $extra > /dev/null 2>&1
+    "$DECOMPRESS" -i "$out" -o "$SCRATCH/$name.rt.${src##*.}" > /dev/null 2>&1 || { echo "    $name does not decode" >&2; exit 1; }
+    printf '  %-28s %6s bytes  %s\n' "$name.j2k" "$(wc -c < "$out")" "$extra"
+done
+
+if selected tiles97-planar4; then
+    "$PY" "$HERE/gen-sources.py" "$SCRATCH/planar4-97.raw" planar4 40 24 > /dev/null
+    "$COMPRESS" -i "$SCRATCH/planar4-97.raw" -o "$TILES_LOSSY_OUT/tiles97-planar4.j2k" -F 40,24,4,8,u -I -t 16,16 -n 3 > /dev/null 2>&1
+    "$DECOMPRESS" -i "$TILES_LOSSY_OUT/tiles97-planar4.j2k" -o "$SCRATCH/planar4-97.rt.raw" > /dev/null 2>&1 || { echo "    tiles97-planar4 does not decode" >&2; exit 1; }
+    printf '  %-28s %6s bytes\n' tiles97-planar4.j2k "$(wc -c < "$TILES_LOSSY_OUT/tiles97-planar4.j2k")"
+fi
+
+# A 9/7 tile among 5/3 tiles: tile 1 of the 9/7 run, with its COD and QCD, in the 5/3 file.
+if selected tiles97-among-53; then
+    "$PY" "$HERE/gen-sources.py" "$SCRATCH/mix.pgm" struct 37 23 > /dev/null
+    "$COMPRESS" -i "$SCRATCH/mix.pgm" -o "$SCRATCH/main.j2k" -t 16,16 -n 3 > /dev/null 2>&1
+    "$COMPRESS" -i "$SCRATCH/mix.pgm" -o "$SCRATCH/donor.j2k" -I -t 16,16 -n 3 > /dev/null 2>&1
+    "$PY" "$HERE/splice-tiles.py" graft "$SCRATCH/main.j2k" "$SCRATCH/donor.j2k" 1 "$TILES_LOSSY_OUT/tiles97-among-53.j2k"
+    "$DECOMPRESS" -i "$TILES_LOSSY_OUT/tiles97-among-53.j2k" -o "$SCRATCH/mix.rt.pgm" > /dev/null 2>&1 || { echo "    tiles97-among-53 does not decode" >&2; exit 1; }
+    printf '  %-28s %6s bytes\n' tiles97-among-53.j2k "$(wc -c < "$TILES_LOSSY_OUT/tiles97-among-53.j2k")"
+fi
 
 # Four components, which no PNM carries, so the source is a planar .raw (what
 # opj_compress reads with -F) and lives in a directory of its own beside the
