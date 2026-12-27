@@ -16,7 +16,7 @@ public static partial class Jpeg2000Decoder
     private delegate void PixelPass(Planes planes, Span<byte> destination);
 
     /// <summary>A region of the reference grid at <paramref name="reduce"/> levels down (T.800 Equation B-14).</summary>
-    private static Rect AtReduction(Rect region, int reduce) => new(
+    internal static Rect AtReduction(Rect region, int reduce) => new(
         TileComponent.CeilDivPow2(region.X0, reduce), TileComponent.CeilDivPow2(region.Y0, reduce),
         TileComponent.CeilDivPow2(region.X1, reduce), TileComponent.CeilDivPow2(region.Y1, reduce));
 
