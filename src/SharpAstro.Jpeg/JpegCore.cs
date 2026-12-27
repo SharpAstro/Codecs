@@ -112,6 +112,7 @@ internal ref struct JpegCore
         public int RgbCount;
         public int RestartInterval;
         public int Todo;
+        public int NextRestart;         // the number of the RSTn the current interval should end with, modulo 8
         public int EobRun;
         public int OutX, OutY;
 
@@ -1393,9 +1394,10 @@ internal ref struct JpegCore
 
     /// <summary>
     /// Restart-interval bookkeeping after each MCU (or each block in
-    /// non-interleaved scans). Returns false when the scan is over — either the
-    /// interval expired without an RSTn marker (next marker belongs to the
-    /// caller) or the stream ended.
+    /// non-interleaved scans). Returns false when the scan is over: the interval
+    /// expired and no RSTn marker follows it (the next marker belongs to the
+    /// caller), or the stream ended. Bytes left between the interval's data and its
+    /// marker are passed over (<see cref="SkipToRestartMarker"/>).
     /// </summary>
     private bool CheckRestart()
     {
@@ -1404,15 +1406,58 @@ internal ref struct JpegCore
 
         if (_codeBits < 24)
             GrowBuffer();
-        if (!(_marker >= 0xd0 && _marker <= 0xd7))
+        // A marker the bit buffer reached is taken whatever its number.
+        if (!(_marker >= 0xd0 && _marker <= 0xd7) && !(_marker == 0xff && SkipToRestartMarker()))
             return false;
+        _s.NextRestart = (_s.NextRestart + 1) & 7;
         Reset();
         return true;
+    }
+
+    /// <summary>
+    /// The interval is used up and the bit buffer has not reached a marker: some encoders fill each interval up with a
+    /// few bytes before its RSTn. Looks for the next marker and, if it is the RSTn that is next in the RST0..RST7 cycle,
+    /// moves behind it. For anything else (another marker, an RSTn out of the cycle, the end of the data) nothing moves,
+    /// so the scan ends as if this had not looked: that is how damaged files have always decoded.
+    /// </summary>
+    private bool SkipToRestartMarker()
+    {
+        var p = _pos;
+        if (!TryFindMarker(ref p, out var code) || code != 0xD0 + _s.NextRestart)
+            return false;
+
+        _pos = p + 2;
+        return true;
+    }
+
+    /// <summary>
+    /// Moves <paramref name="p"/> to the <c>0xFF</c> of the next marker in entropy-coded data, and reads its code. Plain
+    /// bytes, stuffed <c>FF 00</c> and fill <c>FF</c> are passed over. False when the data ends first.
+    /// </summary>
+    private readonly bool TryFindMarker(ref int p, out byte code)
+    {
+        code = 0;
+        while (true)
+        {
+            var ff = _data.Slice(p).IndexOf((byte)0xFF);
+            if (ff < 0 || p + ff + 1 >= _data.Length)
+                return false;
+
+            p += ff;
+            code = _data[p + 1];
+            if (code == 0x00)
+                p += 2; // a stuffed byte
+            else if (code == 0xFF)
+                p += 1; // a fill byte: the next 0xFF may start the marker
+            else
+                return true;
+        }
     }
 
     private void ParseEntropyCodedData()
     {
         Reset();
+        _s.NextRestart = 0;
         if (!_s.Progressive)
         {
             Span<short> data = stackalloc short[64];
@@ -1525,6 +1570,7 @@ internal ref struct JpegCore
         // units from _unitStart on. For a full decode _unitStart is 0, _unitEnd the frame's, and the seek is a no-op.
         var firstUnit = 0;
         var firstMcu = 0;
+        _s.NextRestart = 0;
         if (_s.Region && _s.RestartInterval != 0)
             SeekToRestartInterval(McusPerUnit(), out firstUnit, out firstMcu);
 
@@ -1616,7 +1662,7 @@ internal ref struct JpegCore
 
     /// <summary>
     /// The scan stopped after the last whole MCU (block) of <paramref name="unit"/>'s first
-    /// <paramref name="doneMcus"/>: its restart interval ran out without an RSTn, or the stream ended there. That is also how
+    /// <paramref name="doneMcus"/>: its restart interval ran out with no RSTn to go on from, or the stream ended there. That is also how
     /// every scan with a restart interval that divides the image ends (the last interval's RSTn never comes), where
     /// nothing is left to zero. What the scan did not decode is zero in today's planes: the rest of this unit's
     /// rows, and every unit below, which <see cref="Stage.ScanZeros"/> pushes. (A region only has the units it reads
@@ -1650,8 +1696,9 @@ internal ref struct JpegCore
     /// must not end (EOI, any other marker, end of data) before the interval is reached. If the sequence does not
     /// check out, nothing moves and the decode starts from the top of the scan, as a full decode does, which is
     /// also what reproduces a damaged stream's salvage exactly. What is not checked is the size of the intervals
-    /// that are skipped: the full decode takes DRI MCUs per interval whatever the data holds, and a stream whose
-    /// intervals do not hold that many (corrupt, not just truncated) is one a skip cannot tell from a good one.</para>
+    /// that are skipped: the full decode takes DRI MCUs per interval and passes over whatever is left before the
+    /// marker (padding), and a stream whose intervals hold fewer than that (corrupt, not just truncated) is one a skip
+    /// cannot tell from a good one.</para>
     /// </summary>
     /// <param name="unit">The unit the decode starts in: at most the region's first.</param>
     /// <param name="mcu">The MCU of that unit it starts at; 0 unless the interval starts mid-row.</param>
@@ -1664,6 +1711,7 @@ internal ref struct JpegCore
             return;
 
         _pos = at;
+        _s.NextRestart = interval & 7;
         var start = (long)interval * _s.RestartInterval; // the first MCU of that interval; <= the region's first
         unit = (int)(start / mcusPerUnit);
         mcu = (int)(start % mcusPerUnit);
@@ -1673,7 +1721,7 @@ internal ref struct JpegCore
     /// The byte position just after the <paramref name="interval"/>th RSTn marker of the entropy-coded data at
     /// the current position (so where interval <paramref name="interval"/> begins), or false when the data does not
     /// have that many markers in sequence. A marker is <c>0xFF</c> then a code that is neither <c>0x00</c> (a stuffed
-    /// data byte) nor <c>0xFF</c> (fill, which may precede the code); entropy-coded data holds no other <c>0xFF</c>.
+    /// data byte) nor <c>0xFF</c> (fill, which may precede the code); see <see cref="TryFindMarker"/>.
     /// </summary>
     private bool TryFindRestartInterval(int interval, out int position)
     {
@@ -1681,26 +1729,10 @@ internal ref struct JpegCore
         var p = _pos;
         for (var r = 0; r < interval; ++r)
         {
-            while (true)
-            {
-                var ff = _data.Slice(p).IndexOf((byte)0xFF);
-                if (ff < 0 || p + ff + 1 >= _data.Length)
-                    return false;
+            if (!TryFindMarker(ref p, out var code) || code != 0xD0 + (r & 7))
+                return false; // EOI, another marker, an RSTn out of sequence, or the end of the data
 
-                p += ff;
-                var code = _data[p + 1];
-                if (code == 0x00 || code == 0xFF)
-                {
-                    p += code == 0x00 ? 2 : 1; // a stuffed byte; or a fill byte, the next 0xFF may start the marker
-                    continue;
-                }
-
-                if (code != 0xD0 + (r & 7))
-                    return false; // EOI, another marker, or an RSTn out of sequence
-
-                p += 2;
-                break;
-            }
+            p += 2;
         }
 
         position = p;

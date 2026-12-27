@@ -5,7 +5,8 @@
 # An entry: (what the bug is, the file, which tests must see it, the text to find exactly once, what to put there).
 # When the code under a bug changes, the run says NOT APPLIED and fails: update the entry, do not delete it.
 FILTER = ('FullyQualifiedName~JpegRowReaderTests|FullyQualifiedName~JpegResumedDecodeTests|'
-          'FullyQualifiedName~JpegStripDecodeTests|FullyQualifiedName~JpegRegionDecodeTests')
+          'FullyQualifiedName~JpegStripDecodeTests|FullyQualifiedName~JpegRegionDecodeTests|'
+          'FullyQualifiedName~JpegRestartPaddingTests')
 C = 'src/SharpAstro.Jpeg/JpegCore.cs'
 R = 'src/SharpAstro.Jpeg/JpegRowReader.cs'
 WALK = ('while (m != 0xd9)\n            {\n                if (m == 0xda)\n                    return true;\n'
@@ -30,4 +31,10 @@ M = [
   '_s.NextMarker = m;\n        _s.Stage = _s.StreamedScan ? Stage.Complete : Stage.Markers;'),
  ('the error of a failed call is not repeated on the next one', R, 'codecs',
   '_error?.Throw();', ''),
+ ('restart: the look-ahead takes any RSTn, not the next in the cycle', C, 'codecs',
+  'code != 0xD0 + _s.NextRestart', 'code is < 0xD0 or > 0xD7'),
+ ('restart: the expected RSTn number is not set after a seek', C, 'codecs',
+  '_s.NextRestart = interval & 7;', ''),
+ ('restart: bytes before the marker are not looked past', C, 'codecs',
+  ' && !(_marker == 0xff && SkipToRestartMarker())', ''),
 ]
