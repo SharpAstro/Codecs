@@ -14,6 +14,19 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.18
+
+**Jpeg: bytes before a restart marker no longer end the picture (Codecs #159).** No API change.
+
+- Some encoders fill up each restart interval with a few bytes before its RSTn marker, for example to a multiple of 16.
+  Three or more of them ended the scan at the first interval, so the rest of the picture stayed blank (green), with no
+  error. The decoder now looks ahead to the next marker when an interval is used up and, if it is the RSTn that is next
+  in the RST0..RST7 cycle, goes on behind it, as libjpeg does with "extraneous bytes before marker". This holds for
+  every way of decoding (whole, scaled, region, fitted, `JpegRowReader`), baseline and progressive.
+- Damaged files give what they gave before: another marker, an RSTn out of the cycle, or the end of the data ends the
+  scan where it did. A marker the bit reader had already reached is still taken whatever its number.
+- `LosslessJpeg` has a reader of its own and is not changed: it still throws on such padding.
+
 ## 4.17
 
 **Jpeg: a half-size decode no longer costs more than a full-size one (Codecs #158).** No API change, and no pixel changes.
