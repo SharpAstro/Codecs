@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
 namespace SharpAstro.Jpeg;
@@ -16,7 +17,8 @@ namespace SharpAstro.Jpeg;
 /// applying a B-point inverse transform with the same c_u/2 normalisation
 /// yields a faithful B×B downsample of the block — for B=1 this degenerates to
 /// the well-known "DC/8" property. High-frequency coefficients above B are
-/// discarded, which acts as the anti-alias prefilter.
+/// discarded, which acts as the anti-alias prefilter. It runs as <see cref="Idct4x4"/>
+/// and <see cref="Idct2x2"/>, with <see cref="IdctReducedScalar"/> as their reference.
 /// </para>
 /// </summary>
 internal static class JpegIdct
@@ -433,6 +435,11 @@ internal static class JpegIdct
     /// coefficients of an 8×8 block into a b×b downsampled sample tile
     /// (b ∈ {4, 2, 1}). Adds the +128 level shift and clamps.
     /// </summary>
+    /// <remarks>
+    /// b = 4 runs <see cref="Idct4x4"/> where <see cref="Vector128{T}"/> is accelerated and
+    /// <see cref="IdctReducedScalar"/> otherwise; b = 2 runs <see cref="Idct2x2"/>, which needs
+    /// no vector hardware. All of them produce identical bytes.
+    /// </remarks>
     public static void IdctReduced(byte[] outPlane, int outOffset, int outStride, ReadOnlySpan<short> data, int b)
     {
         if (b == 1)
@@ -443,6 +450,20 @@ internal static class JpegIdct
             return;
         }
 
+        if (b == 2)
+            Idct2x2(outPlane, outOffset, outStride, data);
+        else if (Vector128.IsHardwareAccelerated)
+            Idct4x4(outPlane, outOffset, outStride, data);
+        else
+            IdctReducedScalar(outPlane, outOffset, outStride, data, b);
+    }
+
+    /// <summary>
+    /// The reference for the reduced kernels, and the fallback for b = 4: the separable
+    /// b×b transform as two plain loops (b ∈ {4, 2}).
+    /// </summary>
+    internal static void IdctReducedScalar(byte[] outPlane, int outOffset, int outStride, ReadOnlySpan<short> data, int b)
+    {
         var table = b == 4 ? Table4 : Table2;
 
         // Separable: rows of `tmp` are partially-transformed along the horizontal
@@ -472,4 +493,112 @@ internal static class JpegIdct
             }
         }
     }
+
+    /// <summary>
+    /// The 4×4 case of <see cref="IdctReducedScalar"/> in <see cref="Vector128{T}"/> float lanes.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Provenance.</b> Derived by vectorizing our own loop above, NOT by reading
+    /// libjpeg's <c>jidctred.c</c> or libjpeg-turbo's SIMD IDCT.</para>
+    ///
+    /// <para><b>Exactness.</b> Each lane adds the same float products in the same order as the
+    /// loop, so the bytes are identical. A fused multiply-add rounds once instead of twice,
+    /// so none may be used here.</para>
+    ///
+    /// <para><b>Layout.</b> The first pass yields one vector per coefficient row, its lanes the
+    /// four output columns. The second pass combines those vectors into one output row each,
+    /// which is packed to four bytes and stored at once.</para>
+    ///
+    /// <para><b>Bounds.</b> The two discards at the top are the only bounds checks: all the
+    /// loads and stores after them are unchecked.</para>
+    /// </remarks>
+    internal static void Idct4x4(byte[] outPlane, int outOffset, int outStride, ReadOnlySpan<short> data)
+    {
+        _ = data[63];
+        _ = outPlane.AsSpan(outOffset, 3 * outStride + 4);
+
+        ref var d = ref MemoryMarshal.GetReference(data);
+        ref var t = ref MemoryMarshal.GetArrayDataReference(Table4);
+        var t0 = Vector128.LoadUnsafe(ref t, 0);
+        var t1 = Vector128.LoadUnsafe(ref t, 4);
+        var t2 = Vector128.LoadUnsafe(ref t, 8);
+        var t3 = Vector128.LoadUnsafe(ref t, 12);
+
+        var m0 = Row(ref d, 0, t0, t1, t2, t3);
+        var m1 = Row(ref d, 8, t0, t1, t2, t3);
+        var m2 = Row(ref d, 16, t0, t1, t2, t3);
+        var m3 = Row(ref d, 24, t0, t1, t2, t3);
+
+        var r0 = Out(0, t0, t1, t2, t3, m0, m1, m2, m3);
+        var r1 = Out(1, t0, t1, t2, t3, m0, m1, m2, m3);
+        var r2 = Out(2, t0, t1, t2, t3, m0, m1, m2, m3);
+        var r3 = Out(3, t0, t1, t2, t3, m0, m1, m2, m3);
+
+        // Saturating to short, then to byte from zero up, is Clamp.
+        var low = Vector128.Max(Vector128.NarrowWithSaturation(r0, r1), Vector128<short>.Zero).AsUInt16();
+        var high = Vector128.Max(Vector128.NarrowWithSaturation(r2, r3), Vector128<short>.Zero).AsUInt16();
+        var packed = Vector128.NarrowWithSaturation(low, high).AsUInt32();
+
+        ref var o = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(outPlane), outOffset);
+        Unsafe.WriteUnaligned(ref o, packed.GetElement(0));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, outStride), packed.GetElement(1));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, 2 * outStride), packed.GetElement(2));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, 3 * outStride), packed.GetElement(3));
+    }
+
+    /// <summary>
+    /// First pass of <see cref="Idct4x4"/> for the coefficient row that starts at
+    /// <paramref name="at"/>: lane q is that row transformed at output column q.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Row(
+        ref short d, nuint at,
+        Vector128<float> t0, Vector128<float> t1, Vector128<float> t2, Vector128<float> t3)
+    {
+        var x = Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.LoadUnsafe(ref d, at)));
+        return t0 * Vector128.Shuffle(x, Vector128.Create(0, 0, 0, 0))
+             + t1 * Vector128.Shuffle(x, Vector128.Create(1, 1, 1, 1))
+             + t2 * Vector128.Shuffle(x, Vector128.Create(2, 2, 2, 2))
+             + t3 * Vector128.Shuffle(x, Vector128.Create(3, 3, 3, 3));
+    }
+
+    /// <summary>
+    /// Output row <paramref name="p"/> of <see cref="Idct4x4"/>, level shifted and floored:
+    /// the sum over u of Table4[u * 4 + p] times row u of the first pass.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<int> Out(
+        int p,
+        Vector128<float> t0, Vector128<float> t1, Vector128<float> t2, Vector128<float> t3,
+        Vector128<float> m0, Vector128<float> m1, Vector128<float> m2, Vector128<float> m3)
+        => Vector128.ConvertToInt32(Vector128.Floor(
+            Vector128.Create(t0.GetElement(p)) * m0
+            + Vector128.Create(t1.GetElement(p)) * m1
+            + Vector128.Create(t2.GetElement(p)) * m2
+            + Vector128.Create(t3.GetElement(p)) * m3
+            + Vector128.Create(128.5f)));
+
+    /// <summary>
+    /// The 2×2 case of <see cref="IdctReducedScalar"/>, unrolled.
+    /// </summary>
+    /// <remarks>
+    /// Unrolled from our own loop, with the same float products added in the same order and no
+    /// fused multiply-add, so the bytes are identical. It uses no vector instructions.
+    /// </remarks>
+    internal static void Idct2x2(byte[] outPlane, int outOffset, int outStride, ReadOnlySpan<short> data)
+    {
+        float a = Table2[0], b = Table2[1], c = Table2[2], d = Table2[3];
+        float d0 = data[0], d1 = data[1], d8 = data[8], d9 = data[9];
+
+        float m00 = a * d0 + c * d1, m01 = b * d0 + d * d1;
+        float m10 = a * d8 + c * d9, m11 = b * d8 + d * d9;
+
+        outPlane[outOffset] = Sample(a * m00 + c * m10);
+        outPlane[outOffset + 1] = Sample(a * m01 + c * m11);
+        outPlane[outOffset + outStride] = Sample(b * m00 + d * m10);
+        outPlane[outOffset + outStride + 1] = Sample(b * m01 + d * m11);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte Sample(float v) => Clamp((int)MathF.Floor(v + 128.5f));
 }
