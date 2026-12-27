@@ -22,7 +22,7 @@ public static partial class Jpeg2000Decoder
             colour = layout.Colour;
         }
 
-        var header = CodestreamReader.Read(codestream);
+        var header = CodestreamReader.ReadDecodable(codestream);
         if (!Jpeg2000ImageDecoder.Presentable(header.Siz.Components.Length, colour)) return null;
         return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true);
     }

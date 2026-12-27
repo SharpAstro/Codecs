@@ -81,6 +81,16 @@ internal static class Jpeg2000Limits
     /// </summary>
     public const int MaxComponents = 256;
 
+    /// <summary>Most tiles <c>SIZ</c> may declare: Isot, which numbers them, is 16 bits.</summary>
+    public const int MaxTiles = 65_535;
+
+    /// <summary>
+    /// Most tile-components (tiles times components) <c>SIZ</c> may declare: 2^22. A tile whose first tile-part
+    /// header overrides one component gets styles for every component, so without this a few bytes a tile would
+    /// buy an array of <see cref="MaxComponents"/> entries for each of <see cref="MaxTiles"/> tiles.
+    /// </summary>
+    public const int MaxTileComponents = 1 << 22;
+
     /// <summary>
     /// Floor for a decode's total sample budget, so a small image still has room
     /// for its subbands and the reconstruction buffer.

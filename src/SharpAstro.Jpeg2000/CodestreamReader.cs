@@ -16,7 +16,27 @@ namespace SharpAstro.Jpeg2000;
 internal readonly record struct TilePart(int TileIndex, int PartIndex, int Start, int Length);
 
 /// <summary>
-/// Everything the main header said, plus where each tile-part's data lives.
+/// One tile: its rectangle, its tile-parts and the styles that hold for it, which are the main header's with the
+/// COD, COC, QCD and QCC of its first tile-part header applied (T.800 A.6). A tile with no overrides shares the
+/// main header's arrays.
+/// </summary>
+/// <param name="Index">Isot: the tile's number, in raster order over the tile grid.</param>
+/// <param name="Bounds">The tile on the reference grid, clipped to the image (Equations B-7 to B-10).</param>
+/// <param name="Parts">The tile's parts, in TPsot order.</param>
+internal sealed record TileHeader(
+    int Index,
+    Rect Bounds,
+    TilePart[] Parts,
+    CodingStyle[] ComponentCoding,
+    Quantization[] ComponentQuantization,
+    int Layers,
+    ProgressionOrder Progression,
+    bool MultipleComponentTransform,
+    bool UseSopMarkers,
+    bool UseEphMarkers);
+
+/// <summary>
+/// Everything the main header said, what each tile says, and where each tile-part's data lives.
 /// </summary>
 /// <param name="Cod">The main header's COD: the coding style of any component no COC overrides.</param>
 /// <param name="Qcd">The main header's QCD: the quantization of any component no QCC overrides.</param>
@@ -36,11 +56,30 @@ internal sealed record CodestreamHeader(
     bool MultipleComponentTransform,
     bool UseSopMarkers,
     bool UseEphMarkers,
-    List<TilePart> TileParts);
+    List<TilePart> TileParts)
+{
+    /// <summary>Every tile, in Isot order. <see cref="TileParts"/> is in file order.</summary>
+    public TileHeader[] Tiles { get; init; } = [];
+
+    /// <summary>The fewest decomposition levels of any component in any tile.</summary>
+    public int MinimumDecompositionLevels
+    {
+        get
+        {
+            var levels = int.MaxValue;
+            foreach (var tile in Tiles)
+            {
+                foreach (var coding in tile.ComponentCoding) levels = Math.Min(levels, coding.DecompositionLevels);
+            }
+
+            return levels;
+        }
+    }
+}
 
 /// <summary>
-/// Walks a raw JPEG 2000 codestream (T.800 Annex A), parsing the main header
-/// markers and locating each tile-part's coded data.
+/// Walks a raw JPEG 2000 codestream (T.800 Annex A), parsing the main header and
+/// tile-part header markers and locating each tile-part's coded data.
 /// <para>
 /// This layer does no entropy decoding. It exists so that a codestream outside
 /// the implemented envelope is refused <b>here</b>, by name, before any of the
@@ -62,7 +101,44 @@ internal static class CodestreamReader
     public static bool LooksLikeCodestream(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && data[0] == 0xFF && data[1] == 0x4F && data[2] == 0xFF && data[3] == 0x51;
 
-    /// <summary>Parses the main header and indexes the tile-parts.</summary>
+    /// <summary>
+    /// <see cref="Read"/>, then <see cref="RequireSingleTile"/>: the header as the decode reads it, which is that of
+    /// the one tile there is.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The codestream is malformed.</exception>
+    /// <exception cref="NotSupportedException">It uses a feature this decoder does not implement.</exception>
+    public static CodestreamHeader ReadDecodable(ReadOnlySpan<byte> data) => RequireSingleTile(Read(data));
+
+    /// <summary>
+    /// Refuses an image in more than one tile or tile-part, which is read but not decoded yet, and returns the
+    /// header with that one tile's styles in place of the main header's. Every path that decodes, or that says an
+    /// image would decode, goes through here.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The image has more than one tile or tile-part.</exception>
+    public static CodestreamHeader RequireSingleTile(CodestreamHeader header)
+    {
+        if (header.Siz.TileCount != 1)
+            throw new NotSupportedException(
+                $"JPEG 2000: this codestream has {header.Siz.TileCount} tiles; only single-tile images are " +
+                "implemented. Multiple tiles are rung 3.");
+        if (header.TileParts.Count != 1)
+            throw new NotSupportedException(
+                $"JPEG 2000: this tile is split into {header.TileParts.Count} tile-parts, which is rung 3.");
+
+        var tile = header.Tiles[0];
+        return header with
+        {
+            ComponentCoding = tile.ComponentCoding,
+            ComponentQuantization = tile.ComponentQuantization,
+            Layers = tile.Layers,
+            Progression = tile.Progression,
+            MultipleComponentTransform = tile.MultipleComponentTransform,
+            UseSopMarkers = tile.UseSopMarkers,
+            UseEphMarkers = tile.UseEphMarkers,
+        };
+    }
+
+    /// <summary>Parses the main header and each tile's first tile-part header, and indexes the tile-parts.</summary>
     /// <exception cref="InvalidDataException">The codestream is malformed.</exception>
     /// <exception cref="NotSupportedException">It uses a feature this decoder does not implement.</exception>
     public static CodestreamHeader Read(ReadOnlySpan<byte> data)
@@ -81,6 +157,8 @@ internal static class CodestreamReader
         var sop = false;
         var eph = false;
         var tileParts = new List<TilePart>();
+        var partCounts = new Dictionary<int, int>();
+        var tileOverrides = new Dictionary<int, TileOverrides>();
 
         // COC and QCC may come before or after the COD and QCD they override, so they are
         // collected here and applied once the whole main header has been read.
@@ -97,9 +175,15 @@ internal static class CodestreamReader
 
             if (marker == Markers.Sot)
             {
-                ReadTilePart(data, ref offset, tileParts);
+                ReadTilePart(data, ref offset, RequireSiz(siz, "SOT"), tileParts, partCounts, tileOverrides);
                 continue;
             }
+
+            // A.4.2: once the tile-parts begin, only another tile-part or EOC may follow one. A segment here would
+            // otherwise be read as part of the main header, and change tiles already read.
+            if (tileParts.Count > 0)
+                throw new InvalidDataException(
+                    $"JPEG 2000: marker {marker:X4} between tile-parts, where only SOT or EOC may stand.");
 
             // Every other marker in the main header carries a 16-bit length that
             // COUNTS ITSELF, so the segment body is length - 2 bytes.
@@ -190,8 +274,92 @@ internal static class CodestreamReader
         var header = new CodestreamHeader(
             siz, cod, qcd, componentCoding, componentQuantization,
             layers, progression, mct, sop, eph, tileParts);
+        header = header with { Tiles = BuildTiles(header, tileOverrides, partCounts) };
         Validate(header);
         return header;
+    }
+
+    /// <summary>
+    /// Each tile's rectangle, parts and resolved styles. The tile count is SIZ's declaration, so nothing is
+    /// allocated by it until the data has been seen to hold a part for every tile.
+    /// </summary>
+    private static TileHeader[] BuildTiles(
+        CodestreamHeader header, Dictionary<int, TileOverrides> overrides, Dictionary<int, int> partCounts)
+    {
+        var siz = header.Siz;
+        var tileCount = (int)siz.TileCount;
+
+        // Every Isot was checked against the count, so as many entries as tiles means no tile is missing.
+        if (partCounts.Count < tileCount)
+            throw new InvalidDataException(
+                $"JPEG 2000: SIZ declares {tileCount} tiles, but only {partCounts.Count} have a tile-part.");
+
+        var parts = new TilePart[tileCount][];
+        foreach (var (index, count) in partCounts) parts[index] = new TilePart[count];
+        foreach (var part in header.TileParts) parts[part.TileIndex][part.PartIndex] = part;
+
+        var tilesWide = (int)siz.TilesWide;
+        var tiles = new TileHeader[tileCount];
+        for (var t = 0; t < tileCount; t++)
+        {
+            // Equations B-7 to B-10, in long: an edge of the grid may lie past the largest int.
+            var x = siz.TileX0 + (long)(t % tilesWide) * siz.TileWidth;
+            var y = siz.TileY0 + (long)(t / tilesWide) * siz.TileHeight;
+            var bounds = new Rect(
+                (int)Math.Max(x, siz.X0),
+                (int)Math.Max(y, siz.Y0),
+                (int)Math.Min(x + siz.TileWidth, siz.X1),
+                (int)Math.Min(y + siz.TileHeight, siz.Y1));
+
+            var own = overrides.GetValueOrDefault(t);
+            var coding = header.ComponentCoding;
+            var quantization = header.ComponentQuantization;
+            if (own is not null)
+            {
+                // Precedence (A.6): the tile's COC, its COD, the main COC, the main COD, and the same for QCC and
+                // QCD. The main header's arrays already hold the last two.
+                if (own.Cod is not null || own.Coc.Count > 0)
+                {
+                    coding = new CodingStyle[siz.Components.Length];
+                    for (var c = 0; c < coding.Length; c++)
+                        coding[c] = own.Coc.GetValueOrDefault(c) ?? own.Cod?.Style ?? header.ComponentCoding[c];
+                }
+
+                if (own.Qcd is not null || own.Qcc.Count > 0)
+                {
+                    quantization = new Quantization[siz.Components.Length];
+                    for (var c = 0; c < quantization.Length; c++)
+                        quantization[c] = own.Qcc.GetValueOrDefault(c) ?? own.Qcd ?? header.ComponentQuantization[c];
+                }
+            }
+
+            var cod = own?.Cod;
+            tiles[t] = new TileHeader(
+                t, bounds, parts[t], coding, quantization,
+                cod?.Layers ?? header.Layers,
+                cod?.Progression ?? header.Progression,
+                cod?.Mct ?? header.MultipleComponentTransform,
+                cod?.Sop ?? header.UseSopMarkers,
+                cod?.Eph ?? header.UseEphMarkers);
+        }
+
+        return tiles;
+    }
+
+    /// <summary>A COD segment: the coding style, and what only COD says for the whole image or tile.</summary>
+    private sealed record CodSegment(
+        CodingStyle Style, int Layers, ProgressionOrder Progression, bool Mct, bool Sop, bool Eph);
+
+    /// <summary>The overrides a tile's first tile-part header carries.</summary>
+    private sealed class TileOverrides
+    {
+        public CodSegment? Cod { get; set; }
+
+        public Quantization? Qcd { get; set; }
+
+        public Dictionary<int, CodingStyle> Coc { get; } = [];
+
+        public Dictionary<int, Quantization> Qcc { get; } = [];
     }
 
     /// <summary>
@@ -220,9 +388,11 @@ internal static class CodestreamReader
     }
 
     /// <summary>
-    /// Reads one SOT segment and the tile-part data that follows its SOD.
+    /// Reads one SOT segment, the tile-part header after it, and the place of the tile-part's data.
     /// </summary>
-    private static void ReadTilePart(ReadOnlySpan<byte> data, ref int offset, List<TilePart> tileParts)
+    private static void ReadTilePart(
+        ReadOnlySpan<byte> data, ref int offset, SizMarker siz, List<TilePart> tileParts,
+        Dictionary<int, int> partCounts, Dictionary<int, TileOverrides> tileOverrides)
     {
         var sotStart = offset - 2;
         var length = ReadUInt16(data, ref offset, "SOT length");
@@ -230,33 +400,44 @@ internal static class CodestreamReader
             throw new InvalidDataException($"JPEG 2000: SOT declares Lsot={length}, which must be 10.");
 
         var tileIndex = ReadUInt16(data, ref offset, "Isot");
-        var psot = (int)ReadUInt32(data, ref offset, "Psot");
-        var partIndex = data[offset++];
-        offset++; // TNsot — how many parts this tile has; unused while multi-part is refused.
+        var psot = ReadUInt32(data, ref offset, "Psot");
+        var indexAndCount = ReadUInt16(data, ref offset, "TPsot and TNsot");
+        var partIndex = indexAndCount >> 8; // TNsot, the low byte, is how many parts to expect; nothing needs it.
+
+        if (tileIndex >= siz.TileCount)
+            throw new InvalidDataException(
+                $"JPEG 2000: SOT names tile {tileIndex}, but SIZ declares {siz.TileCount}.");
+
+        var expected = partCounts.GetValueOrDefault(tileIndex);
+        if (partIndex != expected)
+            throw new InvalidDataException(
+                $"JPEG 2000: tile {tileIndex} has tile-part {partIndex} where {expected} comes next.");
 
         // Psot counts from the first byte of the SOT MARKER, not from here. Zero
-        // is legal and means "to the end of the codestream, or to the next SOT",
-        // which only the last tile-part may use (A.4.2).
-        var tilePartEnd = psot == 0 ? data.Length : sotStart + psot;
-        if (tilePartEnd > data.Length || tilePartEnd <= offset)
+        // is legal and means "to the end of the codestream", which only the last
+        // tile-part may use (A.4.2).
+        var end = psot == 0 ? data.Length : sotStart + (long)psot;
+        if (end > data.Length || end <= offset)
             throw new InvalidDataException(
                 $"JPEG 2000: tile-part at offset {sotStart} declares Psot={psot}, which does not fit the " +
                 "codestream.");
 
-        // Between SOT and SOD sit the tile-part header markers. Rung 1 decodes a
-        // single-tile-part codestream whose coding style is entirely in the main
-        // header, so anything here is out of envelope and is named as such.
+        // Between SOT and SOD sit the tile-part header markers, and all of them, SOD included, must end inside the
+        // tile-part.
+        var part = data[..(int)end];
+        TileOverrides? own = null;
         while (true)
         {
-            var marker = ReadUInt16(data, ref offset, "tile-part header marker");
+            var marker = ReadUInt16(part, ref offset, "tile-part header marker");
             if (marker == Markers.Sod) break;
 
             var segmentStart = offset;
-            var segmentLength = ReadUInt16(data, ref offset, "tile-part marker segment length");
-            if (segmentLength < 2 || segmentStart + segmentLength > data.Length)
+            var segmentLength = ReadUInt16(part, ref offset, "tile-part marker segment length");
+            if (segmentLength < 2 || segmentStart + segmentLength > part.Length)
                 throw new InvalidDataException(
                     $"JPEG 2000: marker {marker:X4} in a tile-part header declares a {segmentLength}-byte " +
-                    "segment that runs past the end of the codestream.");
+                    "segment that runs past the end of the tile-part.");
+            var body = part.Slice(offset, segmentLength - 2);
             offset = segmentStart + segmentLength;
 
             switch (marker)
@@ -265,19 +446,39 @@ internal static class CodestreamReader
                 case Markers.Plt:
                     break;
 
+                case Markers.Cod:
+                    Own(ref own, partIndex, marker).Cod = ParseCod(body);
+                    break;
+
+                case Markers.Coc:
+                {
+                    var (component, style) = ParseCoc(body, siz);
+                    Own(ref own, partIndex, marker).Coc[component] = style;
+                    break;
+                }
+
+                case Markers.Qcd:
+                    Own(ref own, partIndex, marker).Qcd = ParseQcd(body);
+                    break;
+
+                case Markers.Qcc:
+                {
+                    var (component, quantization) = ParseQcc(body, siz);
+                    Own(ref own, partIndex, marker).Qcc[component] = quantization;
+                    break;
+                }
+
                 case Markers.Ppt:
                     throw new NotSupportedException(
                         "JPEG 2000: packed packet headers (PPT) are not implemented.");
 
-                case Markers.Cod:
-                case Markers.Coc:
-                case Markers.Qcd:
-                case Markers.Qcc:
                 case Markers.Poc:
+                    throw new NotSupportedException(
+                        "JPEG 2000: progression order changes (POC) are not implemented.");
+
                 case Markers.Rgn:
                     throw new NotSupportedException(
-                        $"JPEG 2000: marker {marker:X4} in a tile-part header overrides the main header for " +
-                        "one tile, which is not implemented.");
+                        "JPEG 2000: regions of interest (RGN / MAXSHIFT) are refused.");
 
                 default:
                     throw new NotSupportedException(
@@ -285,8 +486,20 @@ internal static class CodestreamReader
             }
         }
 
-        tileParts.Add(new TilePart(tileIndex, partIndex, offset, tilePartEnd - offset));
-        offset = tilePartEnd;
+        if (own is not null) tileOverrides[tileIndex] = own;
+        partCounts[tileIndex] = expected + 1;
+        tileParts.Add(new TilePart(tileIndex, partIndex, offset, (int)end - offset));
+        offset = (int)end;
+
+        // A.6: COD, COC, QCD and QCC stand in a tile's first tile-part header only.
+        static TileOverrides Own(ref TileOverrides? own, int partIndex, ushort marker)
+        {
+            if (partIndex != 0)
+                throw new InvalidDataException(
+                    $"JPEG 2000: marker {marker:X4} in tile-part {partIndex} of a tile; it may stand only in the " +
+                    "first.");
+            return own ??= new TileOverrides();
+        }
     }
 
     private static SizMarker ParseSiz(ReadOnlySpan<byte> body)
@@ -352,11 +565,26 @@ internal static class CodestreamReader
                 VerticalSeparation: vertical);
         }
 
-        return new SizMarker(x0, y0, x1, y1, tileX0, tileY0, tileWidth, tileHeight, components);
+        var siz = new SizMarker(x0, y0, x1, y1, tileX0, tileY0, tileWidth, tileHeight, components);
+
+        // A.5.1: the first tile holds at least one sample of the image. In long, since both terms are 32-bit fields.
+        if ((long)tileX0 + tileWidth <= x0 || (long)tileY0 + tileHeight <= y0)
+            throw new InvalidDataException(
+                $"JPEG 2000: SIZ's first tile, at ({tileX0},{tileY0}) and {tileWidth}x{tileHeight}, does not reach " +
+                $"the image at ({x0},{y0}).");
+
+        if (siz.TileCount > Jpeg2000Limits.MaxTiles)
+            throw new InvalidDataException(
+                $"JPEG 2000: SIZ declares {siz.TileCount:N0} tiles; Isot can number {Jpeg2000Limits.MaxTiles:N0}.");
+        if (siz.TileCount * componentCount > Jpeg2000Limits.MaxTileComponents)
+            throw new InvalidDataException(
+                $"JPEG 2000: SIZ declares {siz.TileCount:N0} tiles of {componentCount} components, over the " +
+                $"{Jpeg2000Limits.MaxTileComponents:N0} tile-component ceiling.");
+
+        return siz;
     }
 
-    private static (CodingStyle Cod, int Layers, ProgressionOrder Progression, bool Mct, bool Sop, bool Eph)
-        ParseCod(ReadOnlySpan<byte> body)
+    private static CodSegment ParseCod(ReadOnlySpan<byte> body)
     {
         // Scod(1) ProgOrder(1) Layers(2) MCT(1), then SPcod: Levels(1) xcb(1) ycb(1) style(1) transform(1) = 10
         if (body.Length < 10)
@@ -373,7 +601,7 @@ internal static class CodestreamReader
             throw new InvalidDataException("JPEG 2000: COD declares zero quality layers.");
 
         var style = ParseCodingStyle(body[5..], (scod & 0x01) != 0, "COD");
-        return (style, layers, progression, mct, (scod & 0x02) != 0, (scod & 0x04) != 0);
+        return new CodSegment(style, layers, progression, mct, (scod & 0x02) != 0, (scod & 0x04) != 0);
     }
 
     /// <summary>
@@ -530,22 +758,20 @@ internal static class CodestreamReader
                     $"{first.BitDepth}-bit. Components of different precisions are not implemented.");
         }
 
-        if (siz.TileCount != 1)
-            throw new NotSupportedException(
-                $"JPEG 2000: this codestream has {siz.TileCount} tiles; only single-tile images are " +
-                "implemented. Multiple tiles are rung 3.");
-        if (header.TileParts.Count != 1)
-            throw new NotSupportedException(
-                $"JPEG 2000: this tile is split into {header.TileParts.Count} tile-parts, which is rung 3.");
+        foreach (var tile in header.Tiles) ValidateTile(siz, tile);
+    }
 
-        if (header.UseSopMarkers || header.UseEphMarkers)
+    /// <summary>The checks on the styles that hold for one tile.</summary>
+    private static void ValidateTile(SizMarker siz, TileHeader tile)
+    {
+        if (tile.UseSopMarkers || tile.UseEphMarkers)
             throw new NotSupportedException(
                 "JPEG 2000: SOP and EPH markers are not implemented; they are rung 3.");
 
         for (var c = 0; c < siz.Components.Length; c++)
         {
-            var coding = header.ComponentCoding[c];
-            var quantization = header.ComponentQuantization[c];
+            var coding = tile.ComponentCoding[c];
+            var quantization = tile.ComponentQuantization[c];
 
             // The 5/3 wavelet carries integers that need no step size, the 9/7 one quantization
             // indices that do. Encoders pair them that way, and the other two pairings would each
@@ -575,7 +801,7 @@ internal static class CodestreamReader
                     "makes each resolution a single precinct. Precincts are rung 3.");
         }
 
-        if (header.MultipleComponentTransform)
+        if (tile.MultipleComponentTransform)
         {
             // A.6.1: the transform applies to components 0, 1 and 2, as RCT when they use the 5/3
             // wavelet and as ICT when they use the 9/7. A codestream that sets it with fewer than
@@ -585,8 +811,8 @@ internal static class CodestreamReader
                     $"JPEG 2000: COD sets the multiple component transform on a {siz.Components.Length}-" +
                     "component image; it needs three.");
 
-            var transform = header.ComponentCoding[0].Transform;
-            if (header.ComponentCoding[1].Transform != transform || header.ComponentCoding[2].Transform != transform)
+            var transform = tile.ComponentCoding[0].Transform;
+            if (tile.ComponentCoding[1].Transform != transform || tile.ComponentCoding[2].Transform != transform)
                 throw new InvalidDataException(
                     "JPEG 2000: COD sets the multiple component transform, but components 0 to 2 do not " +
                     "share one wavelet, so neither RCT nor ICT applies.");

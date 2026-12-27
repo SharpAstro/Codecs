@@ -54,7 +54,7 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
                 colour = layout.Colour;
             }
 
-            var siz = CodestreamReader.Read(codestream).Siz;
+            var siz = CodestreamReader.ReadDecodable(codestream).Siz;
             if (!Presentable(siz.Components.Length, colour)) return false;
 
             info = new ImageInfo(siz.Width, siz.Height, siz.Components.Length, FormatFor(siz.Components[0].BitDepth));

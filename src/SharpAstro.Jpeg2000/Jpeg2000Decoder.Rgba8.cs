@@ -82,7 +82,7 @@ public static partial class Jpeg2000Decoder
         }
 
         // Decided from the header, before a coded byte is decoded.
-        var header = CodestreamReader.Read(codestream);
+        var header = CodestreamReader.ReadDecodable(codestream);
         if (!TakesRgba8(header)) return null;
         if (requireOneComponent && header.Siz.Components.Length != 1) return null;
 
