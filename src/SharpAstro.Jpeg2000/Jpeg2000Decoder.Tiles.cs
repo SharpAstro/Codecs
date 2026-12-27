@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 
 namespace SharpAstro.Jpeg2000;
 
@@ -13,7 +12,17 @@ namespace SharpAstro.Jpeg2000;
 public static partial class Jpeg2000Decoder
 {
     /// <summary>One of the pixel passes: a tile's planes into its pixels, row-major, with no padding.</summary>
-    private delegate void PixelPass(Planes planes, Span<byte> destination);
+    private delegate void PixelPass<T>(Planes planes, Span<T> destination);
+
+    /// <summary>
+    /// Where a tile's first pixel lies in the image's row-major output, counted in the output's elements. A sample
+    /// output can hold more than <see cref="int.MaxValue"/> bytes and still be one array, so a place in it is never
+    /// counted in bytes.
+    /// </summary>
+    /// <param name="place">The tile at the reduction.</param>
+    /// <param name="image">The image at the reduction.</param>
+    internal static int TileOffset(Rect place, Rect image, int elementsPerPixel) =>
+        checked((int)(((long)(place.Y0 - image.Y0) * image.Width + (place.X0 - image.X0)) * elementsPerPixel));
 
     /// <summary>A region of the reference grid at <paramref name="reduce"/> levels down (T.800 Equation B-14).</summary>
     internal static Rect AtReduction(Rect region, int reduce) => new(
@@ -81,21 +90,22 @@ public static partial class Jpeg2000Decoder
 
     /// <summary>
     /// Every tile decoded and written by <paramref name="pass"/> into <paramref name="destination"/>, the image's pixels
-    /// of <paramref name="bytesPerPixel"/> each. The component transform, the wavelet and a pending 9/7 transform are
+    /// of <paramref name="elementsPerPixel"/> elements each. The component transform, the wavelet and a pending 9/7 transform are
     /// the tile's own. A tile with no sample at the reduction writes nothing.
     /// </summary>
     /// <param name="image">The image at the reduction, from <see cref="TiledImage"/>.</param>
-    private static void DecodeTiles(
-        ReadOnlySpan<byte> data, CodestreamHeader header, int reduce, Rect image, int bytesPerPixel, PixelPass pass,
-        Span<byte> destination, bool deferIct, Jpeg2000DecodeStats? stats = null, DecodeArrays? kept = null)
+    private static void DecodeTiles<T>(
+        ReadOnlySpan<byte> data, CodestreamHeader header, int reduce, Rect image, int elementsPerPixel, PixelPass<T> pass,
+        Span<T> destination, bool deferIct, Jpeg2000DecodeStats? stats = null, DecodeArrays? kept = null)
+        where T : unmanaged
     {
         var budget = NewBudget(header.Siz);
         var arrays = kept ?? new DecodeArrays();
 
         long largest = 0;
         foreach (var tile in header.Tiles) largest = Math.Max(largest, AtReduction(tile.Bounds, reduce).Area);
-        var buffer = GC.AllocateUninitializedArray<byte>(checked((int)(largest * bytesPerPixel)));
-        var stride = checked(image.Width * bytesPerPixel);
+        var buffer = GC.AllocateUninitializedArray<T>(checked((int)(largest * elementsPerPixel)));
+        var stride = checked(image.Width * elementsPerPixel);
 
         foreach (var tile in header.Tiles)
         {
@@ -105,13 +115,13 @@ public static partial class Jpeg2000Decoder
             var planes = DecodeTilePlanes(data, header.ForTile(tile), tile, reduce, budget, stats, deferIct, arrays);
 
             var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
-            var rowBytes = place.Width * bytesPerPixel;
-            var pixels = buffer.AsSpan(0, rowBytes * place.Height);
+            var row = place.Width * elementsPerPixel;
+            var pixels = buffer.AsSpan(0, row * place.Height);
             pass(planes, pixels);
-            var at = (place.Y0 - image.Y0) * stride + (place.X0 - image.X0) * bytesPerPixel;
+            var at = TileOffset(place, image, elementsPerPixel);
             for (var y = 0; y < place.Height; y++)
             {
-                pixels.Slice(y * rowBytes, rowBytes).CopyTo(destination.Slice(at + y * stride, rowBytes));
+                pixels.Slice(y * row, row).CopyTo(destination.Slice(at + y * stride, row));
             }
 
             GiveBack(planes, arrays);
@@ -129,12 +139,11 @@ public static partial class Jpeg2000Decoder
         var samples = new ushort[checked((int)(image.Area * components))];
         if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tHeader);
 
-        DecodeTiles(
-            data, header, capped, image, components * sizeof(ushort),
+        DecodeTiles<ushort>(
+            data, header, capped, image, components,
             static (planes, destination) => LevelShiftInto(
-                planes.Integers, planes.Reals, checked((int)planes.Bounds.Area), planes.BitDepth,
-                MemoryMarshal.Cast<byte, ushort>(destination)),
-            MemoryMarshal.AsBytes(samples.AsSpan()), deferIct: false, stats, kept);
+                planes.Integers, planes.Reals, checked((int)planes.Bounds.Area), planes.BitDepth, destination),
+            samples, deferIct: false, stats, kept);
 
         if (stats is not null)
         {

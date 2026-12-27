@@ -27,7 +27,8 @@ M = [
  ('the first tile\'s styles are used for every tile', L, 'codecs',
   'header.ForTile(tile), tile, reduce', 'header.ForTile(header.Tiles[0]), tile, reduce'),
  ('a tile\'s place at a reduction is rounded down', L, 'codecs',
-  '(place.X0 - image.X0) * bytesPerPixel', '((tile.Bounds.X0 >> reduce) - image.X0) * bytesPerPixel'),
+  'TileOffset(place, image, elementsPerPixel)',
+  'TileOffset(new Rect(tile.Bounds.X0 >> reduce, place.Y0, place.X1, place.Y1), image, elementsPerPixel)'),
  ('a tile\'s planes are not handed to the next', L, 'codecs',
   'GiveBack(planes, arrays);', ''),
  ('only the first tile must share a wavelet', L, 'codecs',
@@ -38,7 +39,7 @@ M = [
  ('a row reader\'s strip crosses a tile row', W, 'codecs',
   'Math.Min(StripRows, Math.Min(rows - done, _rowEnd - y))', 'Math.Min(StripRows, rows - done)'),
  ('a row reader writes every tile to the first columns', W, 'codecs',
-  'strip.Slice(y * imageRowBytes + tile.X * bytesPerPixel', 'strip.Slice(y * imageRowBytes'),
+  'strip.Slice(y * imageRow + tile.X * perPixel', 'strip.Slice(y * imageRow'),
  ('a row reader uses one tile\'s transform for its neighbour', W, 'codecs',
   'new Tile(components, header.MultipleComponentTransform', 'new Tile(components, _header.Tiles[first].MultipleComponentTransform'),
 ]

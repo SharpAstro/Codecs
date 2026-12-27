@@ -6,7 +6,10 @@ scripts here:
 | Script | What it does | When you run it |
 |---|---|---|
 | `fetch.sh` | Downloads the pinned OpenJPEG release build into `dist/` (git-ignored) and proves it runs. | Once per clone; CI runs it every build. |
-| `make-fixtures.sh` | Regenerates `Fixtures/jpeg2000/*.{pgm,j2k}` and verifies each pair is lossless. | Only when adding or changing fixtures. |
+| `make-fixtures.sh` | Regenerates the fixtures (`Fixtures/jpeg2000*`, the tiled folders included) and verifies each lossless pair. | Only when adding or changing fixtures. |
+
+`make-fixtures.sh` also runs `splice-tiles.py`, which writes the tiled codestreams `opj_compress` cannot (tiles with
+their own COD, COC, QCD or QCC, tile-parts interleaved between tiles) from ones it can.
 
 ## Licence: binary yes, source no
 
@@ -76,6 +79,12 @@ OpenJPEG computes", and which therefore needs a tolerance sourced from T.803
 rather than invented. Keep those two assertions apart: **an exact-match test on
 the reversible path is the sharpest tool this format offers, and a global
 tolerance throws it away.**
+
+## The tiled fixtures
+
+`Fixtures/jpeg2000-tiles/` holds lossless codestreams of more than one tile or tile-part, each with its source beside
+it, asserted exactly. `Fixtures/jpeg2000-tiles-lossy/` holds 9/7 ones, compared with `opj_decompress` at run time
+within the tolerance below.
 
 ## The fixture matrix
 

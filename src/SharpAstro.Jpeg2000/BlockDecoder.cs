@@ -44,9 +44,9 @@ internal static class BlockDecoder
     /// </summary>
     /// <param name="band">The subband the block belongs to; its orientation picks the context table.</param>
     /// <param name="block">The block, with its inclusion state and coded byte ranges already read by tier-2.</param>
-    /// <param name="tilePartData">The tile-part's coded data, which the block's segments index into.</param>
+    /// <param name="codestream">The codestream, which the block's segments index into.</param>
     /// <param name="state">Scratch for the decode, shared by every block of one image so blocks do not allocate their own.</param>
-    public static void Decode(Subband band, CodeBlock block, ReadOnlySpan<byte> tilePartData, BlockState state)
+    public static void Decode(Subband band, CodeBlock block, ReadOnlySpan<byte> codestream, BlockState state)
     {
         var width = block.Bounds.Width;
         var height = block.Bounds.Height;
@@ -62,8 +62,8 @@ internal static class BlockDecoder
         // span as the end of the codeword, so a slice is exactly the right input.
         byte[]? gathered = null;
         var coded = block.Segments.Count == 1
-            ? tilePartData.Slice(block.Segments[0].Start, block.Segments[0].Length)
-            : Gather(block, tilePartData, out gathered);
+            ? codestream.Slice(block.Segments[0].Start, block.Segments[0].Length)
+            : Gather(block, codestream, out gathered);
 
         try
         {
@@ -136,7 +136,7 @@ internal static class BlockDecoder
     /// different function; the reader refuses that flag.)
     /// </para>
     /// </summary>
-    private static ReadOnlySpan<byte> Gather(CodeBlock block, ReadOnlySpan<byte> tilePartData, out byte[] rented)
+    private static ReadOnlySpan<byte> Gather(CodeBlock block, ReadOnlySpan<byte> codestream, out byte[] rented)
     {
         var total = 0;
         foreach (var (_, length) in block.Segments) total += length;
@@ -145,7 +145,7 @@ internal static class BlockDecoder
         var offset = 0;
         foreach (var (start, length) in block.Segments)
         {
-            tilePartData.Slice(start, length).CopyTo(rented.AsSpan(offset));
+            codestream.Slice(start, length).CopyTo(rented.AsSpan(offset));
             offset += length;
         }
 
