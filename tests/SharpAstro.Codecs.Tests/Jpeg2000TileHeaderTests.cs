@@ -6,8 +6,8 @@ namespace SharpAstro.Codecs.Tests;
 
 /// <summary>
 /// Tiles and tile-parts as the headers say them (T.800 A.4 to A.6, B.3): each tile's rectangle, its parts and the
-/// styles that hold for it, and every way a codestream can say them wrong. The row reader does not read more than one
-/// tile or tile-part yet, which is pinned here too (the whole decodes are in <see cref="Jpeg2000TileTests"/>). The fixtures in <c>jpeg2000-tiles</c> and <c>jpeg2000-tiles-lossy</c> are written and
+/// styles that hold for it, and every way a codestream can say them wrong. The decodes of tiles are in
+/// <see cref="Jpeg2000TileTests"/> and <see cref="Jpeg2000RowReaderTests"/>. The fixtures in <c>jpeg2000-tiles</c> and <c>jpeg2000-tiles-lossy</c> are written and
 /// verified by <c>Oracle/jpeg2000/make-fixtures.sh</c>; the refusals and the precedence rules are synthesised, since
 /// no encoder writes them.
 /// </summary>

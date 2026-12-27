@@ -11,7 +11,7 @@ namespace SharpAstro.Jpeg2000;
 internal delegate void BlockRowLoader(Subband band, int blockRow);
 
 /// <summary>The tier-1 loader: decodes the blocks of one block row with <see cref="BlockDecoder"/>.</summary>
-internal sealed class Tier1BlockRows(ReadOnlyMemory<byte> tilePartData, BlockState state)
+internal sealed class Tier1BlockRows(ReadOnlyMemory<byte> codestream, BlockState state)
 {
     /// <summary>Code-blocks with at least one pass that have been decoded so far.</summary>
     public int BlocksDecoded { get; private set; }
@@ -19,7 +19,7 @@ internal sealed class Tier1BlockRows(ReadOnlyMemory<byte> tilePartData, BlockSta
     /// <summary>A <see cref="BlockRowLoader"/>.</summary>
     public void Load(Subband band, int blockRow)
     {
-        var data = tilePartData.Span;
+        var data = codestream.Span;
         for (var bx = 0; bx < band.BlocksWide; bx++)
         {
             var block = band.Blocks[blockRow * band.BlocksWide + bx];

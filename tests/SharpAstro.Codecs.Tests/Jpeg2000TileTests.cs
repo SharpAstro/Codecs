@@ -167,6 +167,22 @@ public class Jpeg2000TileTests
     }
 
     /// <summary>
+    /// From 2^30 samples an output is more bytes than a span holds and still one array, so a tile's place in it is
+    /// counted in samples. Tested on the arithmetic, since such a decode allocates gigabytes.
+    /// </summary>
+    [Fact]
+    public void ATilesPlaceInAnOutputOfMoreThanTwoGigabytes_IsCountedInSamples()
+    {
+        var image = new Rect(0, 0, 1 << 14, 1 << 14);
+
+        Jpeg2000Decoder.TileOffset(new Rect(1 << 13, 0, 1 << 14, 1 << 14), image, 4).ShouldBe(1 << 15);
+        Jpeg2000Decoder.TileOffset(new Rect(1 << 13, (1 << 14) - 1, 1 << 14, 1 << 14), image, 4)
+            .ShouldBe((1 << 30) - (1 << 15));
+        // Seven components, at the start of the last row: past int.MaxValue in bytes, within Array.MaxLength in samples.
+        Jpeg2000Decoder.TileOffset(new Rect(0, (1 << 14) - 1, 1 << 10, 1 << 14), image, 7).ShouldBe(((1 << 28) - (1 << 14)) * 7);
+    }
+
+    /// <summary>
     /// A resolution crossing a multiple of 32,768 has two precincts, and only one packet a resolution is read. A large
     /// map in tiles reaches it, and so does one tile.
     /// </summary>

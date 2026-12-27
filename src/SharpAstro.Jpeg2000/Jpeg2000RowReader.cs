@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 
@@ -42,7 +41,8 @@ public sealed class Jpeg2000RowReader : IDisposable
     private Tile[] _row = [];
 
     /// <summary>A tile's strip of pixels on its way to its columns, for an image of more than one column of tiles.</summary>
-    private byte[] _pixels = [];
+    /// <remarks>A <c>ushort[]</c> or a <c>byte[]</c>, as the last call asked for samples or RGBA.</remarks>
+    private Array _pixels = Array.Empty<byte>();
 
     private int _nextTileRow;
 
@@ -115,7 +115,7 @@ public sealed class Jpeg2000RowReader : IDisposable
     {
         get
         {
-            long held = _pixels.Length;
+            long held = Buffer.ByteLength(_pixels);
             foreach (var tile in _row) held += tile.HeldBytes;
             return held;
         }
@@ -167,7 +167,7 @@ public sealed class Jpeg2000RowReader : IDisposable
         _disposed = true;
         _row = [];
         _onlyTile = null;
-        _pixels = [];
+        _pixels = Array.Empty<byte>();
     }
 
     private void Check()
@@ -192,9 +192,8 @@ public sealed class Jpeg2000RowReader : IDisposable
                 while (y >= _rowEnd) NextTileRow();
 
                 var count = Math.Min(StripRows, Math.Min(rows - done, _rowEnd - y));
-                var strip = MemoryMarshal.AsBytes(destination.Slice(done * stride, count * stride));
-                var bytesPerPixel = perPixel * Unsafe.SizeOf<T>();
-                foreach (var tile in _row) Write(tile, count, strip, bytesPerPixel, rgba);
+                var strip = destination.Slice(done * stride, count * stride);
+                foreach (var tile in _row) Write(tile, count, strip, perPixel, rgba);
                 done += count;
 
                 // Its last row is out: nothing of this row of tiles is read again.
@@ -214,16 +213,16 @@ public sealed class Jpeg2000RowReader : IDisposable
 
     /// <summary>
     /// The next <paramref name="count"/> rows of <paramref name="tile"/> into its columns of <paramref name="strip"/>,
-    /// the image's pixels of those rows. A tile as wide as the image writes straight into it.
+    /// the image's pixels of those rows, <paramref name="perPixel"/> values each. A tile as wide as the image writes
+    /// straight into it. Everything is counted in values, since a strip of samples can be more bytes than a span holds.
     /// </summary>
-    private void Write(Tile tile, int count, Span<byte> strip, int bytesPerPixel, bool rgba)
+    private void Write<T>(Tile tile, int count, Span<T> strip, int perPixel, bool rgba) where T : unmanaged
     {
         tile.Fill(count);
         var pixels = count * tile.Width;
         var whole = tile.Width == Width;
-        var rowBytes = tile.Width * bytesPerPixel;
-        if (!whole && _pixels.Length < rowBytes * count) _pixels = new byte[rowBytes * Math.Min(StripRows, tile.Height)];
-        var target = whole ? strip : _pixels.AsSpan(0, rowBytes * count);
+        var row = tile.Width * perPixel;
+        var target = whole ? strip : Scratch<T>(row * count, row * Math.Min(StripRows, tile.Height));
 
         if (rgba)
         {
@@ -233,20 +232,30 @@ public sealed class Jpeg2000RowReader : IDisposable
             Jpeg2000Decoder.WriteRgba8(
                 new Jpeg2000Decoder.Planes(
                     tile.Integers, tile.Reals, new Rect(0, 0, tile.Width, count), BitDepth, ictPending),
-                target);
+                MemoryMarshal.Cast<T, byte>(target));
         }
         else
         {
             if (tile.ComponentTransform) tile.Transform(pixels);
             Jpeg2000Decoder.LevelShiftInto(
-                tile.Integers, tile.Reals, pixels, BitDepth, MemoryMarshal.Cast<byte, ushort>(target));
+                tile.Integers, tile.Reals, pixels, BitDepth, MemoryMarshal.Cast<T, ushort>(target));
         }
 
         if (whole) return;
 
-        var imageRowBytes = Width * bytesPerPixel;
+        var imageRow = Width * perPixel;
         for (var y = 0; y < count; y++)
-            target.Slice(y * rowBytes, rowBytes).CopyTo(strip.Slice(y * imageRowBytes + tile.X * bytesPerPixel, rowBytes));
+            target.Slice(y * row, row).CopyTo(strip.Slice(y * imageRow + tile.X * perPixel, row));
+    }
+
+    /// <summary>
+    /// The first <paramref name="length"/> values of the buffer a tile narrower than the image is converted in, which is
+    /// made <paramref name="capacity"/> long when it is too short or holds the other call's type.
+    /// </summary>
+    private Span<T> Scratch<T>(int length, int capacity)
+    {
+        if (_pixels is not T[] pixels || pixels.Length < length) _pixels = pixels = new T[capacity];
+        return pixels.AsSpan(0, length);
     }
 
     /// <summary>
