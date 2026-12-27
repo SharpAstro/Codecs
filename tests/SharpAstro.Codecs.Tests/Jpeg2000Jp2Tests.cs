@@ -185,6 +185,7 @@ public class Jpeg2000Jp2Tests
     [Theory]
     [InlineData("jpx-rgb-struct64", "jp2-rgb-struct64", Jp2EnumeratedColourSpace.Srgb)]
     [InlineData("jpx-gray-struct64", "jp2-gray-struct64", Jp2EnumeratedColourSpace.Greyscale)]
+    [InlineData("jpx-headers-rgb-struct64", "jp2-rgb-struct64", Jp2EnumeratedColourSpace.Srgb)]
     public void JpxSampleFiles_DecodeExactlyAsTheirJp2(string name, string jp2, Jp2EnumeratedColourSpace colour)
     {
         var bytes = File.ReadAllBytes(Path.Combine(FixtureDirectory, name + ".jpx"));
@@ -202,14 +203,171 @@ public class Jpeg2000Jp2Tests
     }
 
     /// <summary>
-    /// A JPX box that composes the picture from more than one part (here a compositing layer header) is
-    /// refused by name rather than skipped, which would show one layer as if it were the picture.
+    /// The issue's file: an empty codestream header box and an empty compositing layer header box in front
+    /// of the only codestream. It gives the samples and the colour of the file without them, through every
+    /// way in: the decode, RGBA, the header read, the row reader and the facade.
     /// </summary>
     [Fact]
-    public void AJpxCompositingLayer_IsRefused()
+    public void EmptyJpxHeaderBoxes_ChangeNothing()
     {
-        var bytes = Jp2(Header(ImageHeader(), EnumeratedColour(16)), Box("jplh", []), Box("jp2c", Codestream("rgb-struct64")));
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(bytes)).Message.ShouldContain("jplh");
+        var codestream = Box("jp2c", Codestream("rgb-struct64"));
+        var header = Header(ImageHeader(), EnumeratedColour(16));
+        var plain = Jp2(header, codestream);
+        var boxed = Jp2(header, Box("jpch", []), Box("jplh", []), codestream);
+
+        var expected = Jpeg2000Decoder.Decode(plain);
+        var decoded = Jpeg2000Decoder.Decode(boxed);
+        decoded.Samples.ShouldEqualSamples(expected.Samples);
+        decoded.Colour.ShouldNotBeNull().EnumeratedColourSpace.ShouldBe(Jp2EnumeratedColourSpace.Srgb);
+
+        var rgba = Jpeg2000Decoder.DecodeRgba8(plain, 0).ShouldNotBeNull().Rgba;
+        Jpeg2000Decoder.DecodeRgba8(boxed, 0).ShouldNotBeNull().Rgba.ShouldEqualSamples(rgba);
+
+        var info = Jpeg2000Decoder.ReadInfo(boxed);
+        var expectedInfo = Jpeg2000Decoder.ReadInfo(plain);
+        (info.Width, info.Height, info.Components).ShouldBe((expectedInfo.Width, expectedInfo.Height, expectedInfo.Components));
+        info.Colour.ShouldNotBeNull().EnumeratedColourSpace.ShouldBe(Jp2EnumeratedColourSpace.Srgb);
+
+        using (var rows = Jpeg2000RowReader.Open(boxed))
+        {
+            var pixels = new byte[rows.Width * rows.Height * 4];
+            rows.ReadRowsRgba8(pixels).ShouldBe(rows.Height);
+            pixels.ShouldEqualSamples(rgba);
+        }
+
+        SharpAstro.Codecs.ImageCodecs.TryDecode(boxed, out var image).ShouldBeTrue();
+        SharpAstro.Codecs.ImageCodecs.TryDecode(plain, out var other).ShouldBeTrue();
+        image.Pixels.SequenceEqual(other.Pixels).ShouldBeTrue();
+    }
+
+    /// <summary>A box inside either header that only describes the picture (a label here) is skipped.</summary>
+    [Theory]
+    [InlineData("jpch")]
+    [InlineData("jplh")]
+    public void ALabelInsideAJpxHeaderBox_IsSkipped(string container)
+    {
+        var codestream = Codestream("rgb-struct64");
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box(container, Box("lbl ", "layer"u8.ToArray())),
+            Box("jp2c", codestream));
+
+        Jpeg2000Decoder.Decode(wrapped).Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(codestream).Samples);
+    }
+
+    /// <summary>A box inside either header that changes the picture is refused by name, not passed over.</summary>
+    [Theory]
+    [InlineData("jpch", "pclr")]
+    [InlineData("jpch", "cmap")]
+    [InlineData("jpch", "cdef")]
+    [InlineData("jpch", "cgrp")]
+    [InlineData("jplh", "cdef")]
+    [InlineData("jplh", "cgrp")]
+    [InlineData("jplh", "opct")]
+    [InlineData("jplh", "creg")]
+    public void ABoxThatChangesThePicture_InsideAJpxHeaderBox_IsRefused(string container, string type)
+    {
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box(container, Box(type, [0, 0, 0, 0])),
+            Box("jp2c", Codestream("rgb-struct64")));
+
+        var message = Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(wrapped)).Message;
+        message.ShouldContain(type);
+        message.ShouldContain(container);
+    }
+
+    /// <summary>Two codestream headers or two layer headers mean more than one codestream or layer.</summary>
+    [Theory]
+    [InlineData("jpch")]
+    [InlineData("jplh")]
+    public void ASecondJpxHeaderBox_IsRefused(string type)
+    {
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box(type, []),
+            Box(type, []),
+            Box("jp2c", Codestream("rgb-struct64")));
+
+        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(wrapped)).Message.ShouldContain(type);
+    }
+
+    /// <summary>The boxes that compose a picture from parts stay refused at the top level.</summary>
+    [Theory]
+    [InlineData("ftbl")]
+    [InlineData("cgrp")]
+    [InlineData("opct")]
+    [InlineData("creg")]
+    [InlineData("comp")]
+    public void AJpxStructureBox_IsRefused(string type)
+    {
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box(type, []),
+            Box("jp2c", Codestream("rgb-struct64")));
+
+        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(wrapped)).Message.ShouldContain(type);
+    }
+
+    /// <summary>
+    /// With a header box in front, whatever says the first codestream is only a part of the picture is
+    /// refused even when it comes after it, past other boxes.
+    /// </summary>
+    [Theory]
+    [InlineData("jpch", "jp2c")]
+    [InlineData("jplh", "jp2c")]
+    [InlineData("jpch", "jpch")]
+    [InlineData("jpch", "jplh")]
+    [InlineData("jplh", "ftbl")]
+    [InlineData("jplh", "comp")]
+    public void WithAJpxHeaderBox_AFurtherPartAfterTheCodestream_IsRefused(string header, string further)
+    {
+        var codestream = Box("jp2c", Codestream("rgb-struct64"));
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box(header, []),
+            codestream,
+            Box("xml ", [0]),
+            further == "jp2c" ? codestream : Box(further, []));
+
+        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(wrapped)).Message.ShouldContain(further);
+    }
+
+    /// <summary>
+    /// What follows the codestream and is not a whole box (a newline a PDF stream leaves, a length that
+    /// does not fit) ends the look and is no error.
+    /// </summary>
+    [Theory]
+    [InlineData(new byte[] { 0x0A })]
+    [InlineData(new byte[] { 0x0D, 0x0A })]
+    [InlineData(new byte[] { 0, 0, 0, 99, 0x6A, 0x70, 0x32, 0x63, 1, 2 })]
+    public void WithAJpxHeaderBox_TrailingBytesThatAreNoBox_AreNoError(byte[] tail)
+    {
+        var codestream = Codestream("rgb-struct64");
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box("jpch", []),
+            Box("jp2c", codestream),
+            tail);
+
+        Jpeg2000Decoder.Decode(wrapped).Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(codestream).Samples);
+    }
+
+    /// <summary>
+    /// A file with neither header box is read as it always was: the first codestream is the image and
+    /// nothing after it is looked at.
+    /// </summary>
+    [Fact]
+    public void WithoutAJpxHeaderBox_NothingAfterTheCodestreamIsLookedAt()
+    {
+        var codestream = Codestream("rgb-struct64");
+        var wrapped = Jp2(
+            Header(ImageHeader(), EnumeratedColour(16)),
+            Box("jp2c", codestream),
+            Box("jp2c", codestream),
+            Box("jpch", []));
+
+        Jpeg2000Decoder.Decode(wrapped).Samples.ShouldEqualSamples(Jpeg2000Decoder.Decode(codestream).Samples);
     }
 
     /// <summary>
