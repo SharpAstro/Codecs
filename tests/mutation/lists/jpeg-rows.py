@@ -1,7 +1,8 @@
 # Deliberate bugs for tests/mutation/mutate.py, one at a time.
 # SharpAstro.Jpeg's JpegRowReader and the resumable engine under it (Codecs #141): the walk at open that picks whole
 # planes, the rule that a unit begins only when no row is ready, what has to survive between calls, and the error that
-# repeats.
+# repeats. Also the restart markers behind padded intervals (Codecs #159): which RSTn the look-ahead takes, the number
+# expected after a seek, and the look-ahead itself.
 # An entry: (what the bug is, the file, which tests must see it, the text to find exactly once, what to put there).
 # When the code under a bug changes, the run says NOT APPLIED and fails: update the entry, do not delete it.
 FILTER = ('FullyQualifiedName~JpegRowReaderTests|FullyQualifiedName~JpegResumedDecodeTests|'

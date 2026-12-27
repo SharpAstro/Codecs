@@ -23,8 +23,10 @@ those notes, verbatim in substance. 3.4 has no recorded note; it was never writt
   error. The decoder now looks ahead to the next marker when an interval is used up and, if it is the RSTn that is next
   in the RST0..RST7 cycle, goes on behind it, as libjpeg does with "extraneous bytes before marker". This holds for
   every way of decoding (whole, scaled, region, fitted, `JpegRowReader`), baseline and progressive.
-- Damaged files give what they gave before: another marker, an RSTn out of the cycle, or the end of the data ends the
-  scan where it did. A marker the bit reader had already reached is still taken whatever its number.
+- The decoder cannot tell padding from damage, so a damaged file with bytes left before the RSTn that is next in the
+  cycle now goes on behind it too, where the scan used to end there. Another marker, an RSTn out of the cycle, or the end
+  of the data still ends the scan where it did. A marker the bit reader had already reached is still taken whatever its
+  number.
 - `LosslessJpeg` has a reader of its own and is not changed: it still throws on such padding.
 
 ## 4.17

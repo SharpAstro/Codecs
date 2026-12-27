@@ -149,8 +149,10 @@ whole-image value, so there is one `EmitRow` and one `StreamScan`. What is not o
 - **Bytes left before an RSTn are passed over** (4.18, Codecs #159; some encoders pad each interval). `CheckRestart` looks
   ahead (`SkipToRestartMarker`, sharing `TryFindMarker` with the seek) only when the bit buffer has not reached a marker,
   and takes only the RSTn next in the cycle (`State.NextRestart`, set to the interval's number after a seek). Anything
-  else leaves the position alone, so damaged files decode as before; `JpegRestartPaddingTests` pins that by digest. Do not
-  read libjpeg's `jpeg_resync_to_restart` (IJG licence). `LosslessJpeg` still throws on such padding.
+  else leaves the position alone. Bytes before that RSTn are passed over whether they are padding or damage, so a damaged
+  file of that shape now goes on where its scan used to end. A cut stream, a missing marker and a marker replaced by EOI
+  or an unknown code decode as before; `JpegRestartPaddingTests` pins those by digest. Do not read libjpeg's
+  `jpeg_resync_to_restart` (IJG licence). `LosslessJpeg` still throws on such padding.
 - **Mutation-checked** (deliberate bugs, one at a time): no horizontal margin (31 tests fail), no far-row margin (35),
   RST numbers unchecked (the damaged-marker test), the partial-unit clear ignoring `ColBase` (the two salvage tests,
   the only ones that reach it), and the skip-ahead disabled (exactly the two cost tests: the pixels are still right,
