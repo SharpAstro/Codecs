@@ -68,9 +68,17 @@ public class JpegDecodeBenchmarks
 
     /// <summary>
     /// Scaled decode runs the reduced IDCT instead of the full 8×8 one and produces
-    /// 1/64th the pixels, so it isolates how much of full-scale decode is the
-    /// transform plus the per-pixel output path.
+    /// 1/4th, 1/16th or 1/64th the pixels (half, quarter, eighth). At the eighth it
+    /// isolates how much of full-scale decode is the transform plus the per-pixel output
+    /// path; half and quarter are the reduced transform's own two kernels, and half is
+    /// what a page renderer asks for when it draws a large scan smaller.
     /// </summary>
+    [Benchmark(Description = "4:2:0 half scale")]
+    public (int, int) Decode420Half() => JpegDecoder.DecodeTo(_jpeg420, _rgba, JpegScale.Half);
+
+    [Benchmark(Description = "4:2:0 quarter scale")]
+    public (int, int) Decode420Quarter() => JpegDecoder.DecodeTo(_jpeg420, _rgba, JpegScale.Quarter);
+
     [Benchmark(Description = "4:2:0 eighth scale")]
     public (int, int) Decode420Eighth() => JpegDecoder.DecodeTo(_jpeg420, _rgba, JpegScale.Eighth);
 
