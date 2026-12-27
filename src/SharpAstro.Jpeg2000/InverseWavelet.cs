@@ -410,8 +410,9 @@ internal static class InverseWavelet
 
         if (length == 1)
         {
-            RefuseALoneHighPassSample(i0);
-            destination[0] = low[lowBase + (i0 >> 1) - lowU0];
+            destination[0] = (i0 & 1) == 0
+                ? low[lowBase + (i0 >> 1) - lowU0]
+                : LoneHighPass(high[highBase + (i0 >> 1) - highU0]);
             return;
         }
 
@@ -467,8 +468,9 @@ internal static class InverseWavelet
 
         if (length == 1)
         {
-            RefuseALoneHighPassSample(i0);
-            destination[0] = low[lowBase + (i0 >> 1) - lowU0];
+            destination[0] = (i0 & 1) == 0
+                ? low[lowBase + (i0 >> 1) - lowU0]
+                : LoneHighPass(high[highBase + (i0 >> 1) - highU0]);
             return;
         }
 
@@ -686,7 +688,7 @@ internal static class InverseWavelet
 
         if (length == 1)
         {
-            RefuseALoneHighPassSample(i0);
+            if ((i0 & 1) != 0) signal[0] = LoneHighPass(signal[0]);
             return;
         }
 
@@ -750,7 +752,7 @@ internal static class InverseWavelet
         var height = y1 - y0;
         if (height <= 1)
         {
-            if (height == 1) RefuseALoneHighPassSample(y0);
+            if (height == 1 && (y0 & 1) != 0) LoneHighPassRow(samples[..width]);
             return;
         }
 
@@ -963,7 +965,7 @@ internal static class InverseWavelet
         var height = bounds.Height;
         if (height <= 1)
         {
-            if (height == 1) RefuseALoneHighPassSample(bounds.Y0);
+            if (height == 1 && (bounds.Y0 & 1) != 0) LoneHighPassRow(plane.AsSpan(0, bounds.Width));
             return;
         }
 
@@ -1015,7 +1017,8 @@ internal static class InverseWavelet
 
         if (length == 1)
         {
-            RefuseALoneHighPassSample(i0);
+            // A lone odd sample has no low half before it (lowCount is 0), so it starts the row.
+            if ((i0 & 1) != 0) row[0] = LoneHighPass(row[0]);
             return;
         }
 
@@ -1041,7 +1044,7 @@ internal static class InverseWavelet
         var height = bounds.Height;
         if (height <= 1)
         {
-            if (height == 1) RefuseALoneHighPassSample(bounds.Y0);
+            if (height == 1 && (bounds.Y0 & 1) != 0) LoneHighPassRow(plane.AsSpan(0, bounds.Width));
             return;
         }
 
@@ -1094,7 +1097,7 @@ internal static class InverseWavelet
 
         if (length == 1)
         {
-            RefuseALoneHighPassSample(i0);
+            if ((i0 & 1) != 0) signal[0] = LoneHighPass(signal[0]);
             return;
         }
 
@@ -1139,7 +1142,7 @@ internal static class InverseWavelet
         var height = y1 - y0;
         if (height <= 1)
         {
-            if (height == 1) RefuseALoneHighPassSample(y0);
+            if (height == 1 && (y0 & 1) != 0) LoneHighPassRow(samples[..width]);
             return;
         }
 
@@ -1185,23 +1188,25 @@ internal static class InverseWavelet
     }
 
     /// <summary>
-    /// F.3.7's degenerate case. An even index is a lone low-pass sample and passes
-    /// through untouched; that happens for any image one sample wide, so it is
-    /// ordinary and reachable. An odd index is a lone HIGH-pass sample. The spec
-    /// halves it, but reaching this needs an odd image origin, which nothing
-    /// available here can encode — so there is no way to check it against the
-    /// reference. Refusing beats emitting a number no oracle has ever confirmed;
-    /// the whole family's discipline.
+    /// F.3.7's degenerate case, a signal of one sample. At an even index it is a lone low-pass sample and passes through
+    /// untouched, which happens for any image one sample wide. At an odd index it is a lone high-pass sample, which needs
+    /// an odd origin (of the image, or of a tile), and T.800 halves it, for both filters. For the 5/3 the division rounds
+    /// toward zero: that is what opj_decompress does with a negative odd value, which a lossless codestream never holds
+    /// (the forward transform doubled it) and a truncated one can.
     /// </summary>
-    internal static void RefuseALoneHighPassSample(int i0)
-    {
-        if ((i0 & 1) == 0) return;
+    internal static int LoneHighPass(int value) => value / 2;
 
-        throw new NotSupportedException(
-            "JPEG 2000: a subband one sample wide starting at an odd coordinate is not implemented. " +
-            "It needs an odd image or tile origin, which opj_compress cannot emit, so this path has " +
-            "no reference to be validated against.");
+    /// <inheritdoc cref="LoneHighPass(int)"/>
+    internal static float LoneHighPass(float value) => value * 0.5f;
+
+    /// <summary><see cref="LoneHighPass(int)"/> of every sample of a row that is a whole level: one row high, at an odd index.</summary>
+    internal static void LoneHighPassRow(Span<int> row)
+    {
+        for (var x = 0; x < row.Length; x++) row[x] = LoneHighPass(row[x]);
     }
+
+    /// <inheritdoc cref="LoneHighPassRow(Span{int})"/>
+    internal static void LoneHighPassRow(Span<float> row) => ScaleInPlace(row, 0.5f);
 
     /// <summary>
     /// Whole-point symmetric extension (T.800 F.3.6): reflect about <c>i0</c> and

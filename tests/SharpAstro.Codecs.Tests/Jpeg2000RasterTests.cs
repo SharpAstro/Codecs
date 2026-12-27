@@ -40,7 +40,12 @@ public sealed class Jpeg2000RasterTests
         var data = Read(fixture);
         for (var reduce = 0; reduce <= 2; reduce++)
         {
-            var expected = Jpeg2000ImageDecoder.ToRasterFromSamples(Jpeg2000Decoder.Decode(data, reduce));
+            var image = Jpeg2000Decoder.Decode(data, reduce);
+
+            // One sample wide at an odd origin has none left one level down, and a raster cannot be empty.
+            if (image.Width == 0 || image.Height == 0) continue;
+
+            var expected = Jpeg2000ImageDecoder.ToRasterFromSamples(image);
             ShouldBeSame(Jpeg2000ImageDecoder.ToRaster(data, reduce), expected, $"{fixture} at reduce {reduce}");
 
             if (reduce != 0) continue;

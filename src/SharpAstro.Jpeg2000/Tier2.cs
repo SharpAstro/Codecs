@@ -99,7 +99,12 @@ internal static class Tier2
     {
         _ = position; // one precinct per resolution: see ReadPackets
         var component = components[c];
-        return r >= component.Resolutions.Length ? offset : ReadPacket(component.Resolutions[r], data, offset, layer);
+        if (r >= component.Resolutions.Length) return offset;
+
+        // B.6: a resolution level with no samples has no precincts, so it has no packet at all, not even an empty one.
+        // An odd origin makes one: a level one sample wide or high has nothing below it.
+        var resolution = component.Resolutions[r];
+        return resolution.Bounds.IsEmpty ? offset : ReadPacket(resolution, data, offset, layer);
     }
 
     private static int ReadPacket(Resolution resolution, ReadOnlySpan<byte> data, int offset, int layer)
