@@ -14,6 +14,32 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.17
+
+**Jpeg: a half-size decode no longer costs more than a full-size one (Codecs #158).** No API change, and no pixel changes.
+
+- The inverse DCT of a reduced decode ran as a plain loop, while the full 8x8 one has a vector kernel. It now runs in
+  a `Vector128` kernel for `JpegScale.Half` (4x4 blocks) where the hardware accelerates it, and unrolled for
+  `JpegScale.Quarter` (2x2). They add the same float products in the same order as the loop, which stays as the
+  fallback and as the reference: `JpegIdctEquivalenceTests` holds all of them to equal bytes.
+- Every decode at `JpegScale.Half` or `Quarter` gains without a change on the caller's side. `Full` and `Eighth` do not
+  go through this code path.
+- Measured with `JpegDecodeBenchmarks` (`Decode420*`, a 2048x1536 4:2:0 q90 image, `--inProcess --job short`), before
+  and after on the same machine: Intel i7-10700, Windows 11 x64, .NET SDK 11.0.100, AVX2, each run as a pilot benchmark
+  (no other pilot job beside it). The first run started right after other load on the machine ended. A short job is
+  noisy, so compare the rows within one run.
+
+  | scale | before ms | before / full | after ms | after / full |
+  |---|---|---|---|---|
+  | full | 18.38 | 1.00 | 18.94 | 1.00 |
+  | half | 22.15 | 1.21 | 10.35 | 0.55 |
+  | quarter | 11.12 | 0.61 | 8.76 | 0.46 |
+  | eighth | 8.37 | 0.46 | 8.03 | 0.42 |
+
+- The issue measured a 14400 x 10800 4:2:0 q70 image (12.4 MB, .NET 10 x64 AVX2, one thread, CPU seconds, median of
+  12) with kernels of this shape: full 1.30, half 1.83 before and 0.56 with them, quarter 0.61 before and 0.42 with
+  them. Those numbers were not measured again here.
+
 ## 4.16
 
 **TIFF: each page says which one it is of how many, and the resolution is written as given.** No API change.

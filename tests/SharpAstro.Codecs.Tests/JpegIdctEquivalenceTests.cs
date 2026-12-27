@@ -14,6 +14,12 @@ namespace SharpAstro.Codecs.Tests;
 /// <para>These tests drive both kernels directly and demand byte-for-byte equality. The
 /// SIMD path stays in int32 lanes precisely so this can be exact rather than tolerant:
 /// there is no "close enough" acceptable here.</para>
+///
+/// <para>The reduced transforms of the scaled decode are held the same way: the loop
+/// (<see cref="JpegIdct.IdctReducedScalar"/>), the kernel for that size
+/// (<see cref="JpegIdct.Idct4x4"/> or <see cref="JpegIdct.Idct2x2"/>) and
+/// <see cref="JpegIdct.IdctReduced"/> itself, which dispatches between them, must write the
+/// same bytes for b = 4 and b = 2.</para>
 /// </summary>
 public sealed class JpegIdctEquivalenceTests
 {
@@ -161,5 +167,170 @@ public sealed class JpegIdctEquivalenceTests
             for (var k = 8; k < stride && offset + row * stride + k < simd.Length; k++)
                 simd[offset + row * stride + k].ShouldBe((byte)0xAB, $"row {row} column {k} should be untouched");
         }
+    }
+
+    private const int ReducedStride = 4;
+
+    /// <summary>
+    /// Runs the loop, the kernel and the dispatcher over one block and compares them. The
+    /// message is only built on a mismatch: the random sweeps call this tens of thousands of times.
+    /// </summary>
+    private static void ReducedAgree(
+        ReadOnlySpan<short> block, int b, string what, int number,
+        byte[] loop, byte[] kernel, byte[] dispatched, int offset = 0, int stride = ReducedStride)
+    {
+        JpegIdct.IdctReducedScalar(loop, offset, stride, block, b);
+        if (b == 4)
+            JpegIdct.Idct4x4(kernel, offset, stride, block);
+        else
+            JpegIdct.Idct2x2(kernel, offset, stride, block);
+        JpegIdct.IdctReduced(dispatched, offset, stride, block, b);
+
+        if (!loop.AsSpan().SequenceEqual(kernel))
+            Assert.Fail($"b={b}, {what} {number}: kernel [{string.Join(",", kernel)}] != loop [{string.Join(",", loop)}]");
+        if (!loop.AsSpan().SequenceEqual(dispatched))
+            Assert.Fail($"b={b}, {what} {number}: IdctReduced [{string.Join(",", dispatched)}] != loop [{string.Join(",", loop)}]");
+    }
+
+    private static void ReducedAgree(ReadOnlySpan<short> block, int b, string what, int number)
+        => ReducedAgree(block, b, what, number, new byte[16], new byte[16], new byte[16]);
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void Reduced_DcOnly(int b)
+    {
+        var block = new short[64];
+        foreach (var dc in new short[] { 0, 1, -1, 4, -4, 255, -255, 1020, -1024, 2047, short.MaxValue, short.MinValue })
+        {
+            block[0] = dc;
+            ReducedAgree(block, b, "DC", dc);
+        }
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void Reduced_SingleCoefficient_AtEveryPosition(int b)
+    {
+        for (var pos = 0; pos < 64; pos++)
+        {
+            foreach (var v in new short[] { 1, -1, 512, -512, short.MaxValue, short.MinValue })
+            {
+                var block = new short[64];
+                block[pos] = v;
+                ReducedAgree(block, b, $"coefficient {v} at position", pos);
+
+                // Only the top-left b x b coefficients reach the output.
+                if (pos % 8 >= b || pos / 8 >= b)
+                {
+                    var samples = new byte[b * b];
+                    JpegIdct.IdctReduced(samples, 0, b, block, b);
+                    samples.ShouldAllBe(s => s == 128, $"b={b}, position {pos} is outside the block read");
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void Reduced_ClampBoundaries_AtBothEnds(int b)
+    {
+        // Every DC step across both rails, then the same with AC terms pulling samples apart.
+        var block = new short[64];
+        for (var dc = -1100; dc <= 1100; dc++)
+        {
+            block[0] = (short)dc;
+            ReducedAgree(block, b, "clamp DC", dc);
+        }
+
+        foreach (var scale in new short[] { 1000, -1000, 4000, -4000, 16000, -16000 })
+        {
+            block = new short[64];
+            block[0] = scale;
+            block[1] = (short)(-scale / 2);
+            block[8] = (short)(scale / 3);
+            block[9] = (short)(-scale / 5);
+            ReducedAgree(block, b, "clamp scale", scale);
+        }
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void Reduced_ExtremeCoefficients(int b)
+    {
+        // Far outside the byte range on both sides, where the kernel's saturating narrows
+        // have to agree with Clamp.
+        var rnd = new Random(2468);
+        var block = new short[64];
+        for (var iter = 0; iter < 2000; iter++)
+        {
+            for (var i = 0; i < 64; i++)
+                block[i] = (short)(rnd.Next(2) == 0 ? short.MinValue + rnd.Next(64) : short.MaxValue - rnd.Next(64));
+            ReducedAgree(block, b, "extreme block", iter);
+        }
+    }
+
+    [Theory]
+    [InlineData(4, short.MinValue, short.MaxValue)]
+    [InlineData(2, short.MinValue, short.MaxValue)]
+    [InlineData(4, -300, 300)]
+    [InlineData(2, -300, 300)]
+    public void Reduced_RandomBlocks(int b, int low, int high)
+    {
+        // Over the whole short range nearly every sample clamps; the small range is the one
+        // that exercises the rounding of samples inside 0..255.
+        var rnd = new Random(8086);
+        var block = new short[64];
+        byte[] loop = new byte[16], kernel = new byte[16], dispatched = new byte[16];
+        for (var iter = 0; iter < 20_000; iter++)
+        {
+            for (var i = 0; i < 64; i++)
+                block[i] = (short)rnd.Next(low, high + 1);
+            ReducedAgree(block, b, "random block", iter, loop, kernel, dispatched);
+        }
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void Reduced_WritesRespectOffsetAndStride(int b)
+    {
+        const int stride = 37;
+        const int offset = 11;
+        var rnd = new Random(5150);
+        var block = new short[64];
+        for (var i = 0; i < 64; i++)
+            block[i] = (short)rnd.Next(-500, 500);
+
+        // The last row ends at the last sample written, so a write past it throws or shows.
+        var length = offset + (b - 1) * stride + b;
+        var loop = new byte[length + 8];
+        var kernel = new byte[length + 8];
+        var dispatched = new byte[length + 8];
+        Array.Fill(loop, (byte)0xAB);
+        Array.Fill(kernel, (byte)0xAB);
+        Array.Fill(dispatched, (byte)0xAB);
+
+        ReducedAgree(block, b, "offset and stride", 0, loop, kernel, dispatched, offset, stride);
+
+        for (var i = 0; i < loop.Length; i++)
+        {
+            var at = i - offset;
+            var inside = at >= 0 && at / stride < b && at % stride < b;
+            if (!inside)
+                loop[i].ShouldBe((byte)0xAB, $"b={b}: byte {i} is outside the tile");
+        }
+    }
+
+    [Fact]
+    public void Idct4x4_RefusesSpansItCannotRead()
+    {
+        // The kernel loads and stores unchecked after these two checks.
+        Should.Throw<IndexOutOfRangeException>(() => JpegIdct.Idct4x4(new byte[16], 0, 4, new short[63]));
+        Should.Throw<ArgumentOutOfRangeException>(() => JpegIdct.Idct4x4(new byte[15], 0, 4, new short[64]));
+        Should.Throw<ArgumentOutOfRangeException>(() => JpegIdct.Idct4x4(new byte[16], 1, 4, new short[64]));
     }
 }

@@ -52,6 +52,12 @@ directly and demands byte equality — including at the clamp rails, at `short` 
 int32 intermediates overflow (both must overflow the *same* way), and with a non-trivial
 offset/stride, which is where the SIMD row pass's scatter-by-stride would show an indexing slip.
 
+**The reduced kernels are float, not int** (4.17, Codecs #158): `Idct4x4` (`Vector128<float>`, `JpegScale.Half`) and
+`Idct2x2` (unrolled, `Quarter`). They equal the loop because they add the same float products in the same order, so
+`IdctReducedScalar` is their reference and `JpegIdctEquivalenceTests` demands equal bytes. No fused multiply-add and no
+reassociated sum: either one changes the rounding, and with it the bytes. `IdctReducedScalar` also serves b = 4 where
+`Vector128` is not accelerated, which no dispatching machine here exercises.
+
 **Decode runs through strips, not planes** (issue #28). stb IDCTs every block into whole-image
 component planes and only then upsamples; `JpegCore` now IDCTs one *unit* (an MCU row of an interleaved
 scan, a block row of a single-component one) into a per-component strip of `unit rows + 2`, assembles every
