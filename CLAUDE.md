@@ -918,7 +918,7 @@ a change to either belongs in both. The whole decodes do not use it: they are th
   (`lag` rows after it arrived, 5 for the 9/7 and 3 for the 5/3), so the slot it takes over is finished with.
 - **Measured** (4.14, 7,200 x 5,400 RGB 9/7, 5.8 MB, 512 rows a call; `--jpeg2000-rows-report`, table in `roadmap/jpx.md`): peak working set 84 MiB against 714 for `Decode`, CPU 0.97x of it.
 - **`Open` refuses what `Decode` refuses**, through the same code (`PrepareRows`: boxes, headers, budget charges,
-  tier-2, the lone high-pass sample), so a new refusal in the whole decode belongs there too.
+  tier-2), so a new refusal in the whole decode belongs there too.
 - `tests/mutation/lists/jpeg2000-rows.py` holds its deliberate bugs; run two or three with `--only`.
 
 ### Registered with the facade in 3.16

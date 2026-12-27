@@ -119,8 +119,10 @@ Refused, and say so in the package the way `SharpAstro.Jbig2` refuses SDHUFF: **
 part 2 (JPX proper, JPM)**, and **component bit depths above 16 or signed components**
 until something asks. PDF requires only part 1. (A JPX *file* holding one Part 1 picture is
 read since 3.41: the `jpx ` brand is accepted, while a Part 2 codestream (Rsiz bit 15), a colour
-method beyond Part 1's two, and the boxes that compose a picture from several (`ftbl`, `jpch`,
-`jplh`, `cgrp`, `opct`, `creg`, `comp`) are refused by name.) Throw `NotSupportedException` naming the
+method beyond Part 1's two, and the boxes that compose a picture from several (`ftbl`, `cgrp`,
+`opct`, `creg`, `comp`) are refused by name. One codestream header box (`jpch`) and one layer header
+box (`jplh`) in front of the only codestream are passed over, unless they hold a box that changes the
+picture; a second of either, or anything further that composes a picture, is refused.) Throw `NotSupportedException` naming the
 feature rather than returning a plausible raster, which is the discipline that has held
 across this repo.
 
