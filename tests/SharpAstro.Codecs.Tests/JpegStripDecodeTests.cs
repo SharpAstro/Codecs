@@ -882,6 +882,7 @@ public sealed class JpegStripDecodeTests
             {
                 Marker(0xDA, (byte)1, (byte)(c + 1), 0x00, 0, 63, 0);
                 Array.Clear(pred);
+                rst = 0; // each scan numbers its restart markers from RST0
                 var blocks = 0;
                 for (var by = 0; by < (CompH(c) + 7) / 8; by++)
                 {
