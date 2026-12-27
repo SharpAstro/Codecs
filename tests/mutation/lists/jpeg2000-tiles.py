@@ -3,11 +3,13 @@
 # and empty resolutions, a tile's geometry and place, what is kept from one tile to the next, and the refusals.
 # An entry: (what the bug is, the file, which tests must see it, the text to find exactly once, what to put there).
 # When the code under a bug changes, the run says NOT APPLIED and fails: update the entry, do not delete it.
-FILTER = 'FullyQualifiedName~Jpeg2000TileTests|FullyQualifiedName~Jpeg2000TileHeaderTests'
+FILTER = ('FullyQualifiedName~Jpeg2000TileTests|FullyQualifiedName~Jpeg2000TileHeaderTests'
+          '|FullyQualifiedName~Jpeg2000RowReaderTests')
 R = 'src/SharpAstro.Jpeg2000/CodestreamReader.cs'
 G = 'src/SharpAstro.Jpeg2000/Geometry.cs'
 T = 'src/SharpAstro.Jpeg2000/Tier2.cs'
 L = 'src/SharpAstro.Jpeg2000/Jpeg2000Decoder.Tiles.cs'
+W = 'src/SharpAstro.Jpeg2000/Jpeg2000RowReader.cs'
 M = [
  ('an empty resolution has a packet', T, 'codecs',
   'if (resolution.Bounds.IsEmpty) return;', ''),
@@ -33,4 +35,10 @@ M = [
   'foreach (var tile in header.Tiles[..1])\n        {\n            var transform'),
  ('the resolution levels of the tiles are not bounded', L, 'codecs',
   'if (resolutions > Jpeg2000Limits.MaxResolutions)', 'if (resolutions < 0)'),
+ ('a row reader\'s strip crosses a tile row', W, 'codecs',
+  'Math.Min(StripRows, Math.Min(rows - done, _rowEnd - y))', 'Math.Min(StripRows, rows - done)'),
+ ('a row reader writes every tile to the first columns', W, 'codecs',
+  'strip.Slice(y * imageRowBytes + tile.X * bytesPerPixel', 'strip.Slice(y * imageRowBytes'),
+ ('a row reader uses one tile\'s transform for its neighbour', W, 'codecs',
+  'new Tile(components, header.MultipleComponentTransform', 'new Tile(components, _header.Tiles[first].MultipleComponentTransform'),
 ]

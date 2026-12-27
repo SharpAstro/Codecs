@@ -309,11 +309,16 @@ public sealed class Jpeg2000RowReaderTests
         var data = EmptyOneRow(width, levels, components);
         var expected = Jpeg2000Decoder.Decode(data).Samples;
 
-        var allocated = AllocationReadings.Least(() => Jpeg2000RowReader.Open(data).Dispose());
+        // The strips and the rings are built with the first row, so that is in the measure.
+        var read = new ushort[width * components];
+        var allocated = AllocationReadings.Least(() =>
+        {
+            using var once = Jpeg2000RowReader.Open(data);
+            once.ReadRows(read);
+        });
         allocated.ShouldBeLessThan(28L * width * components);
 
         using var reader = Jpeg2000RowReader.Open(data);
-        var read = new ushort[width * components];
         reader.ReadRows(read).ShouldBe(1);
         read.ShouldEqualSamples(expected);
     }
