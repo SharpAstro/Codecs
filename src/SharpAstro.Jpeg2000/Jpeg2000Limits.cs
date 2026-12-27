@@ -92,6 +92,12 @@ internal static class Jpeg2000Limits
     public const int MaxTileComponents = 1 << 22;
 
     /// <summary>
+    /// Most resolution levels, over every tile-component, a tiled image may declare: 2^22. Tiles multiply them, and a
+    /// level with no samples costs no packet and no sample, so nothing else bounds the work of building them.
+    /// </summary>
+    public const int MaxResolutions = 1 << 22;
+
+    /// <summary>
     /// Floor for a decode's total sample budget, so a small image still has room
     /// for its subbands and the reconstruction buffer.
     /// </summary>

@@ -44,7 +44,16 @@ public static partial class Jpeg2000Decoder
     {
         ArgumentOutOfRangeException.ThrowIfNegative(reduce);
         using var lease = new ScratchLease(scratch);
-        if (PlanesForRgba8(data, reduce, lease.Arrays) is not { } planes) return null;
+        if (!TryReadHeaderForRgba8(data, requireOneComponent: false, out var codestream, out var header)) return null;
+        if (header.Tiles.Length > 1)
+        {
+            var (image, capped) = TiledImage(header, reduce);
+            var pixels = new byte[checked(image.Width * image.Height * 4)];
+            DecodeTiles(codestream, header, capped, image, 4, WriteRgba8, pixels, deferIct: true, kept: lease.Arrays);
+            return new Jpeg2000Rgba8(image.Width, image.Height, pixels);
+        }
+
+        var planes = DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, lease.Arrays);
 
         // Every byte is written below, so the array need not be zeroed first.
         var rgba = GC.AllocateUninitializedArray<byte>(checked(planes.Bounds.Width * planes.Bounds.Height * 4));
@@ -59,7 +68,17 @@ public static partial class Jpeg2000Decoder
     /// </summary>
     internal static bool? TryDecodeRgba8Into(ReadOnlySpan<byte> data, Span<byte> destination)
     {
-        if (PlanesForRgba8(data, reduce: 0) is not { } planes) return null;
+        if (!TryReadHeaderForRgba8(data, requireOneComponent: false, out var codestream, out var header)) return null;
+        if (header.Tiles.Length > 1)
+        {
+            var (image, capped) = TiledImage(header, reduce: 0);
+            if (destination.Length < image.Area * 4) return false;
+
+            DecodeTiles(codestream, header, capped, image, 4, WriteRgba8, destination, deferIct: true);
+            return true;
+        }
+
+        var planes = DecodePlanes(codestream, header, reduce: 0, stats: null, tHeader: 0, deferIct: true);
         if (destination.Length < planes.Bounds.Area * 4) return false;
 
         WriteRgba8(planes, destination);
@@ -67,33 +86,32 @@ public static partial class Jpeg2000Decoder
     }
 
     /// <summary>
-    /// The wavelet's planes, with the 9/7 colour transform left for the pixel pass, or null when the image is not 8-bit
-    /// gray or RGB (or, with <paramref name="requireOneComponent"/>, not 8-bit gray).
+    /// The codestream and its header when the image is 8-bit gray or RGB (with <paramref name="requireOneComponent"/>,
+    /// 8-bit gray), decided before a coded byte is decoded; false otherwise.
     /// </summary>
-    private static Planes? PlanesForRgba8(
-        ReadOnlySpan<byte> data, int reduce, DecodeArrays? kept = null, bool requireOneComponent = false)
+    private static bool TryReadHeaderForRgba8(
+        ReadOnlySpan<byte> data, bool requireOneComponent, out ReadOnlySpan<byte> codestream, out CodestreamHeader header)
     {
-        var codestream = data;
+        codestream = data;
+        header = null!;
         if (Jp2Reader.LooksLikeJp2(data))
         {
             var layout = Jp2Reader.Read(data);
-            if (IsSycc(layout.Colour)) return null;
+            if (IsSycc(layout.Colour)) return false;
             codestream = data.Slice(layout.CodestreamStart, layout.CodestreamLength);
         }
 
-        // Decided from the header, before a coded byte is decoded.
-        var header = CodestreamReader.ReadDecodable(codestream);
-        if (!TakesRgba8(header)) return null;
-        if (requireOneComponent && header.Siz.Components.Length != 1) return null;
-
-        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, kept);
+        header = CodestreamReader.Read(codestream);
+        if (!TakesRgba8(header)) return false;
+        return !requireOneComponent || header.Siz.Components.Length == 1;
     }
 
     /// <summary>Whether a JP2 colour says the samples are YCbCr, which no RGBA path converts.</summary>
     private static bool IsSycc(Jp2Colour? colour) => colour is { EnumeratedColourSpace: Jp2EnumeratedColourSpace.Sycc };
 
     /// <summary>
-    /// Whether a codestream is 8-bit gray or RGB on one wavelet, so that the planes are all integers or all floats.
+    /// Whether a codestream is 8-bit gray or RGB with one wavelet in each tile, so that a tile's planes are all
+    /// integers or all floats.
     /// The reader has already refused signed, subsampled and mixed-precision components, so component 0's depth is
     /// every component's.
     /// </summary>
@@ -102,13 +120,7 @@ public static partial class Jpeg2000Decoder
         var components = header.Siz.Components;
         if (components.Length is not (1 or 3) || components[0].BitDepth != 8) return false;
 
-        var transform = header.ComponentCoding[0].Transform;
-        foreach (var coding in header.ComponentCoding)
-        {
-            if (coding.Transform != transform) return false;
-        }
-
-        return true;
+        return EachTileSharesAWavelet(header);
     }
 
     /// <summary>

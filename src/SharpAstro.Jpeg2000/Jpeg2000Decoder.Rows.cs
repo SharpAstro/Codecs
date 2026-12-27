@@ -21,7 +21,7 @@ public static partial class Jpeg2000Decoder
             codestream = data.Slice(layout.CodestreamStart, layout.CodestreamLength);
         }
 
-        var header = CodestreamReader.ReadDecodable(codestream.Span);
+        var header = CodestreamReader.RequireSingleTile(CodestreamReader.Read(codestream.Span));
         reduce = CapReduce(header, reduce);
         var budget = NewBudget(header.Siz);
         var components = BuildComponents(header, reduce, budget, deferBandArrays: true);

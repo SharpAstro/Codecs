@@ -13,7 +13,7 @@ namespace SharpAstro.Codecs.Tests;
 /// </summary>
 public sealed class Jpeg2000Gray8Tests
 {
-    private static readonly string[] Folders = ["jpeg2000", "jpeg2000-lossy", "jpeg2000-raw"];
+    private static readonly string[] Folders = ["jpeg2000", "jpeg2000-lossy", "jpeg2000-raw", "jpeg2000-tiles", "jpeg2000-tiles-lossy"];
 
     public static TheoryData<string> Fixtures() => new(Jpeg2000FixtureFiles.Paths(Folders));
 

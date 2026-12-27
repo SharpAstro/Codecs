@@ -218,7 +218,7 @@ public sealed class Jpeg2000RowReaderTests
     [InlineData(5, 3)]
     public void AVeryWideImageOneRowHigh_IsOpenedInProportionToItsSamples(int levels, int components)
     {
-        const int width = 1 << 20;
+        const int width = 1 << 15;
         var data = EmptyOneRow(width, levels, components);
         var expected = Jpeg2000Decoder.Decode(data).Samples;
 

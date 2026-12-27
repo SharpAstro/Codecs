@@ -54,7 +54,7 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
                 colour = layout.Colour;
             }
 
-            var siz = CodestreamReader.ReadDecodable(codestream).Siz;
+            var siz = CodestreamReader.Read(codestream).Siz;
             if (!Presentable(siz.Components.Length, colour)) return false;
 
             info = new ImageInfo(siz.Width, siz.Height, siz.Components.Length, FormatFor(siz.Components[0].BitDepth));
@@ -113,12 +113,11 @@ public sealed class Jpeg2000ImageDecoder : IImageDecoder
     /// </summary>
     internal static RasterImage? ToRaster(ReadOnlySpan<byte> data, int reduce)
     {
-        if (Jpeg2000Decoder.PlanesForRaster(data, reduce, out var colour) is not { } planes) return null;
+        if (Jpeg2000Decoder.DecodeRaster(data, reduce, out var colour) is not { } raster) return null;
 
-        var pixels = Jpeg2000Decoder.RasterPixels(planes);
         var icc = colour is { Method: 2, IccProfile: { } profile } ? profile : null;
         return new RasterImage(
-            planes.Bounds.Width, planes.Bounds.Height, planes.Integers.Length, FormatFor(planes.BitDepth), pixels, icc);
+            raster.Width, raster.Height, raster.Components, FormatFor(raster.BitDepth), raster.Pixels, icc);
     }
 
     /// <summary>

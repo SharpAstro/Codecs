@@ -61,6 +61,18 @@ internal sealed record CodestreamHeader(
     /// <summary>Every tile, in Isot order. <see cref="TileParts"/> is in file order.</summary>
     public TileHeader[] Tiles { get; init; } = [];
 
+    /// <summary>The header as it holds for one tile: that tile's styles in place of the main header's.</summary>
+    public CodestreamHeader ForTile(TileHeader tile) => this with
+    {
+        ComponentCoding = tile.ComponentCoding,
+        ComponentQuantization = tile.ComponentQuantization,
+        Layers = tile.Layers,
+        Progression = tile.Progression,
+        MultipleComponentTransform = tile.MultipleComponentTransform,
+        UseSopMarkers = tile.UseSopMarkers,
+        UseEphMarkers = tile.UseEphMarkers,
+    };
+
     /// <summary>The fewest decomposition levels of any component in any tile.</summary>
     public int MinimumDecompositionLevels
     {
@@ -102,17 +114,8 @@ internal static class CodestreamReader
         data.Length >= 4 && data[0] == 0xFF && data[1] == 0x4F && data[2] == 0xFF && data[3] == 0x51;
 
     /// <summary>
-    /// <see cref="Read"/>, then <see cref="RequireSingleTile"/>: the header as the decode reads it, which is that of
-    /// the one tile there is.
-    /// </summary>
-    /// <exception cref="InvalidDataException">The codestream is malformed.</exception>
-    /// <exception cref="NotSupportedException">It uses a feature this decoder does not implement.</exception>
-    public static CodestreamHeader ReadDecodable(ReadOnlySpan<byte> data) => RequireSingleTile(Read(data));
-
-    /// <summary>
-    /// Refuses an image in more than one tile or tile-part, which is read but not decoded yet, and returns the
-    /// header with that one tile's styles in place of the main header's. Every path that decodes, or that says an
-    /// image would decode, goes through here.
+    /// Refuses an image in more than one tile or tile-part, which the row reader does not decode yet, and returns the
+    /// header with that one tile's styles in place of the main header's.
     /// </summary>
     /// <exception cref="NotSupportedException">The image has more than one tile or tile-part.</exception>
     public static CodestreamHeader RequireSingleTile(CodestreamHeader header)
@@ -125,17 +128,7 @@ internal static class CodestreamReader
             throw new NotSupportedException(
                 $"JPEG 2000: this tile is split into {header.TileParts.Count} tile-parts, which is rung 3.");
 
-        var tile = header.Tiles[0];
-        return header with
-        {
-            ComponentCoding = tile.ComponentCoding,
-            ComponentQuantization = tile.ComponentQuantization,
-            Layers = tile.Layers,
-            Progression = tile.Progression,
-            MultipleComponentTransform = tile.MultipleComponentTransform,
-            UseSopMarkers = tile.UseSopMarkers,
-            UseEphMarkers = tile.UseEphMarkers,
-        };
+        return header.ForTile(header.Tiles[0]);
     }
 
     /// <summary>Parses the main header and each tile's first tile-part header, and indexes the tile-parts.</summary>

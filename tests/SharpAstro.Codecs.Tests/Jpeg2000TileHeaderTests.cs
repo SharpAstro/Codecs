@@ -6,8 +6,8 @@ namespace SharpAstro.Codecs.Tests;
 
 /// <summary>
 /// Tiles and tile-parts as the headers say them (T.800 A.4 to A.6, B.3): each tile's rectangle, its parts and the
-/// styles that hold for it, and every way a codestream can say them wrong. Nothing of more than one tile decodes yet,
-/// which is pinned here too. The fixtures in <c>jpeg2000-tiles</c> and <c>jpeg2000-tiles-lossy</c> are written and
+/// styles that hold for it, and every way a codestream can say them wrong. The row reader does not read more than one
+/// tile or tile-part yet, which is pinned here too (the whole decodes are in <see cref="Jpeg2000TileTests"/>). The fixtures in <c>jpeg2000-tiles</c> and <c>jpeg2000-tiles-lossy</c> are written and
 /// verified by <c>Oracle/jpeg2000/make-fixtures.sh</c>; the refusals and the precedence rules are synthesised, since
 /// no encoder writes them.
 /// </summary>
@@ -151,35 +151,24 @@ public class Jpeg2000TileHeaderTests
             Pnm.Read(Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-tiles", "tiles-single-own-cod.pgm")).Samples);
     }
 
-    /// <summary>More than one tile or tile-part is read and not decoded: nothing may say it would.</summary>
+    /// <summary>The row reader refuses more than one tile or tile-part until it reads them.</summary>
     [Theory]
     [InlineData("tiles-gray37x23.j2k")]
     [InlineData("tiles-rgb37x23.j2k")]
     [InlineData("tiles-planar4.j2k")]
     [InlineData("tiles-tpr37x23.j2k")]
     [InlineData("tiles-jp2-rgb.jp2")]
-    public void ATiledImage_IsRefusedEverywhere(string name)
-    {
-        var bytes = Fixture(name);
+    public void ATiledImage_IsRefusedByTheRowReader(string name) =>
+        Should.Throw<NotSupportedException>(() => Jpeg2000RowReader.Open(Fixture(name)));
 
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.ReadInfo(bytes));
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.Decode(bytes));
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.DecodeRgba8(bytes, 0));
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.DecodeGray8(bytes, 0));
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.DecodeCmyk8(bytes, 0));
-        Should.Throw<NotSupportedException>(() => Jpeg2000RowReader.Open(bytes));
-        Jpeg2000ImageDecoder.TryReadInfo(bytes, out _).ShouldBeFalse();
-        Jpeg2000ImageDecoder.TryDecode(bytes, out _).ShouldBeFalse();
-    }
-
-    /// <summary>One tile in two parts is refused as well as two tiles of one part.</summary>
+    /// <summary>One tile in two parts is refused by the row reader as well as two tiles of one part.</summary>
     [Fact]
-    public void OneTileInTwoParts_IsRefused()
+    public void OneTileInTwoParts_IsRefusedByTheRowReader()
     {
         var bytes = new Synthetic(tiles: 1).Part(0, 0).Part(0, 1).Build();
 
         CodestreamReader.Read(bytes).Tiles[0].Parts.Length.ShouldBe(2);
-        Should.Throw<NotSupportedException>(() => Jpeg2000Decoder.ReadInfo(bytes)).Message.ShouldContain("tile-parts");
+        Should.Throw<NotSupportedException>(() => Jpeg2000RowReader.Open(bytes)).Message.ShouldContain("tile-parts");
     }
 
     /// <summary>

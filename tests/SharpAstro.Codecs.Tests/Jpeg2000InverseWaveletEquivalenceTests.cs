@@ -125,7 +125,7 @@ public class Jpeg2000InverseWaveletEquivalenceTests
     }
 
     public static TheoryData<string> Fixtures() =>
-        new(Jpeg2000FixtureFiles.In("jpeg2000-lossy").Where(file => Path.GetExtension(file.Name) is ".j2k" or ".jp2").Select(file => file.Name));
+        new(Jpeg2000FixtureFiles.Paths("jpeg2000-lossy", "jpeg2000-tiles-lossy"));
 
     /// <summary>
     /// Whole decodes of every lossy fixture (9/7 and the 5/3 ones, which must not care), the Internet
@@ -135,7 +135,7 @@ public class Jpeg2000InverseWaveletEquivalenceTests
     [MemberData(nameof(Fixtures))]
     public void EveryFormOfALevel_DecodesTheSameSamples_AsTheReference(string name)
     {
-        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-lossy", name));
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
         for (var reduce = 0; reduce <= 2; reduce++)
         {
             Jpeg2000Image reference;
@@ -236,7 +236,7 @@ public class Jpeg2000InverseWaveletEquivalenceTests
         }
     }
 
-    public static TheoryData<string> AllFixtures() => new(Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw"));
+    public static TheoryData<string> AllFixtures() => new(Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw", "jpeg2000-tiles", "jpeg2000-tiles-lossy"));
 
     /// <summary>
     /// A row mapping that is not a permutation (a low half of one row under a level of four) is refused by both cycle

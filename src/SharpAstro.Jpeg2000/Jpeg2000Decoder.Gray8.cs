@@ -44,7 +44,16 @@ public static partial class Jpeg2000Decoder
     {
         ArgumentOutOfRangeException.ThrowIfNegative(reduce);
         using var lease = new ScratchLease(scratch);
-        if (PlanesForRgba8(data, reduce, lease.Arrays, requireOneComponent: true) is not { } planes) return null;
+        if (!TryReadHeaderForRgba8(data, requireOneComponent: true, out var codestream, out var header)) return null;
+        if (header.Tiles.Length > 1)
+        {
+            var (image, capped) = TiledImage(header, reduce);
+            var tiled = new byte[checked(image.Width * image.Height)];
+            DecodeTiles(codestream, header, capped, image, 1, WriteGray8, tiled, deferIct: true, kept: lease.Arrays);
+            return new Jpeg2000Gray8(image.Width, image.Height, tiled);
+        }
+
+        var planes = DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true, lease.Arrays);
 
         // Every byte is written below, so the array need not be zeroed first.
         var pixels = checked((int)planes.Bounds.Area);

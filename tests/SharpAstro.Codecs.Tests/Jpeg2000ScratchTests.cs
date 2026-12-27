@@ -25,7 +25,7 @@ public sealed class Jpeg2000ScratchTests
     /// a reused array is common.
     /// </summary>
     private static string[] AllFixtures() =>
-        Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy").Order(StringComparer.Ordinal).ToArray();
+        Jpeg2000FixtureFiles.Paths("jpeg2000", "jpeg2000-lossy", "jpeg2000-tiles", "jpeg2000-tiles-lossy").Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
     public void EveryDecodeThroughOneScratch_IsTheDecodeWithoutIt()
