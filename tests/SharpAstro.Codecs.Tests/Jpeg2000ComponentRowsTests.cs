@@ -84,6 +84,14 @@ public class Jpeg2000ComponentRowsTests
     [InlineData(2, 2, 3, 3, 5)]
     [InlineData(0, 3, 40, 200, 5)]
     [InlineData(13, 1, 141, 130, 5)]
+    // One sample wide or high at an odd coordinate: a lone high-pass sample, along the rows, down them, both, and one
+    // level further down.
+    [InlineData(1, 0, 2, 8, 1)]
+    [InlineData(0, 1, 8, 2, 1)]
+    [InlineData(1, 1, 2, 2, 1)]
+    [InlineData(1, 0, 2, 64, 2)]
+    [InlineData(2, 0, 3, 40, 2)]
+    [InlineData(0, 2, 40, 3, 2)]
     public void SyntheticGeometries_RowsEqualTheWholePlane(int x0, int y0, int x1, int y1, int levels)
     {
         foreach (var block in new[] { 4, 8 })
@@ -256,17 +264,35 @@ public class Jpeg2000ComponentRowsTests
         Should.Throw<InvalidOperationException>(() => rows.NextRow());
     }
 
-    /// <summary>A lone high-pass sample is refused from the geometry, before any block is decoded.</summary>
+    /// <summary>
+    /// T.800 F.3.7's one-sample signal, in every form that filters one: kept at an even index, halved at an odd one, for
+    /// both filters. The 5/3's division rounds toward zero, as opj_decompress does.
+    /// </summary>
     [Theory]
-    [InlineData(1, 0, 2, 8)]
-    [InlineData(0, 1, 8, 2)]
-    public void ALoneHighPassSample_IsRefusedBeforeAnyRow(int x0, int y0, int x1, int y1)
+    [InlineData(-31, -15)]
+    [InlineData(31, 15)]
+    [InlineData(-30, -15)]
+    [InlineData(1, 0)]
+    public void ALoneSample_IsHalvedAtAnOddIndex(int value, int halved)
     {
-        var tile = Synthetic(new Rect(x0, y0, x1, y1), levels: 1, block: 4, irreversible: false);
-        var calls = 0;
+        InverseWavelet.FilterForTests([value], 0, 1).ShouldEqualSamples([value]);
+        InverseWavelet.FilterForTests([value], 1, 2).ShouldEqualSamples([halved]);
+        InverseWavelet.FilterRowInPlace53ForTests([value], 1, 2).ShouldEqualSamples([halved]);
+        InverseWavelet.Vertical53ForTests([value, value], 2, 1, 1).ShouldEqualSamples([halved, halved]);
+        InverseWavelet.VerticalStrips53ForTests([value, value], 2, 1, 1).ShouldEqualSamples([halved, halved]);
 
-        Should.Throw<NotSupportedException>(() => ComponentRows.Reversible(tile, 2, (_, _) => calls++));
-        calls.ShouldBe(0);
+        InverseWavelet.Filter97ForTests([value], 0, 1).ShouldEqualSamples([value]);
+        InverseWavelet.Filter97ForTests([value], 1, 2).ShouldEqualSamples([value * 0.5f]);
+        foreach (var vector in new[] { false, true })
+        {
+            InverseWavelet.FilterRow97ForTests([value], [], 0, 1, vector).ShouldEqualSamples([value]);
+            InverseWavelet.FilterRow97ForTests([], [value], 1, 2, vector).ShouldEqualSamples([value * 0.5f]);
+        }
+
+        InverseWavelet.FilterRowInPlace97ForTests([], [value], 1, 2).ShouldEqualSamples([value * 0.5f]);
+        foreach (var fused in new[] { false, true })
+            InverseWavelet.Vertical97ForTests([value, value], 2, 1, 1, fused).ShouldEqualSamples([value * 0.5f, value * 0.5f]);
+        InverseWavelet.VerticalStrips97ForTests([value, value], 2, 1, 1).ShouldEqualSamples([value * 0.5f, value * 0.5f]);
     }
 
     private static void ShouldMatch(Rect bounds, int levels, int block, bool irreversible)
@@ -320,23 +346,9 @@ public class Jpeg2000ComponentRowsTests
             }
         };
 
-        Exception? refused = null;
-        try
-        {
-            if (typeof(T) == typeof(float))
-                InverseWavelet.ReconstructInPlaceIrreversible(reference, resolutions, (float[])(object)plane);
-            else InverseWavelet.ReconstructInPlace(reference, resolutions, (int[])(object)plane);
-        }
-        catch (NotSupportedException e)
-        {
-            refused = e;
-        }
-
-        if (refused is not null)
-        {
-            Should.Throw<NotSupportedException>(() => ComponentRows.CheckGeometry(streamed, resolutions), context);
-            return;
-        }
+        if (typeof(T) == typeof(float))
+            InverseWavelet.ReconstructInPlaceIrreversible(reference, resolutions, (float[])(object)plane);
+        else InverseWavelet.ReconstructInPlace(reference, resolutions, (int[])(object)plane);
 
         if (typeof(T) == typeof(float))
             ShouldEqualRows(ComponentRows.Irreversible(streamed, resolutions, load), (float[])(object)plane, context);

@@ -41,6 +41,7 @@ export LD_LIBRARY_PATH="$HERE/dist/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 mkdir -p "$OUT"
 SCRATCH="$(mktemp -d)"
+# evidence: SCRATCH is the directory mktemp -d made on the line above, so this removes only what this run wrote.
 trap 'rm -rf "$SCRATCH"' EXIT
 
 # name | pattern | w | h | extra opj_compress args
@@ -123,6 +124,16 @@ FIXTURES=(
     "rgb-origin3x5|rgbstruct|40|30|-n 3 -d 3,5"
     "origin7x2-noise64|noise|64|48|-d 7,2"
 
+    # A level one sample wide or high at an odd coordinate: a lone high-pass sample, which T.800 halves and the edge
+    # tiles of a tiled image reach. Odd origins (-d) are what opj_compress has for making one. It only makes one at the
+    # top level: -n 3 needs a source 4 wide, which leaves no level one sample wide (the tests' synthetic geometries do).
+    "lone-origin1x0-struct1x16|struct|1|16|-n 2 -d 1,0"
+    "lone-origin0x1-struct16x1|struct|16|1|-n 2 -d 0,1"
+    "lone-origin1x1-struct1x1|struct|1|1|-n 2 -d 1,1"
+    "lone-origin1x0-noise1x64|noise|1|64|-n 2 -d 1,0"
+    "lone-origin0x1-noise64x1|noise|64|1|-n 2 -d 0,1"
+    "rgb-lone-origin1x0|rgbstruct|1|16|-n 2 -d 1,0"
+
     # Twelve bits, from a PGM whose maxval is 4095: the depth past 8 at which
     # the facade has to scale samples into its 16-bit format.
     "deep12-ramp64|ramp12|64|64|"
@@ -151,6 +162,16 @@ LOSSY=(
     "lossy97-origin1x1-struct37|struct|37|23|-I -n 3 -d 1,1"
     "lossy97-origin1x0-struct33|struct|33|17|-I -n 2 -d 1,0"
     "lossy97-origin0x1-struct33|struct|33|17|-I -n 2 -d 0,1"
+    # Lone high-pass samples (see the lossless ones above). The 5/3 pair are truncated, so they hold odd values of
+    # both signs, which is what pins how a halved one is rounded.
+    "lossy53-lone-origin1x0-noise1x64|noise|1|64|-n 2 -d 1,0 -r 2"
+    "lossy53-lone-origin0x1-noise64x1|noise|64|1|-n 2 -d 0,1 -r 2"
+    "lossy97-lone-origin1x0-struct1x16|struct|1|16|-I -n 2 -d 1,0"
+    "lossy97-lone-origin0x1-struct16x1|struct|16|1|-I -n 2 -d 0,1"
+    "lossy97-lone-origin1x1-struct1x1|struct|1|1|-I -n 2 -d 1,1"
+    "lossy97-lone-origin1x0-noise1x64|noise|1|64|-I -n 2 -d 1,0"
+    "lossy97-lone-origin0x1-noise64x1|noise|64|1|-I -n 2 -d 0,1"
+    "lossy97-rgb-lone-origin1x0|rgbstruct|1|16|-I -n 2 -d 1,0"
     "lossy97-rgb-origin3x5|rgbstruct|40|30|-I -n 3 -d 3,5"
     "lossy97-origin7x2-noise64|noise|64|48|-I -d 7,2"
     # The shape of the two 9/7 images measured in real PDFs: RGB, ICT, several

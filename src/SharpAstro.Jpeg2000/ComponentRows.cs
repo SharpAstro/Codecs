@@ -110,22 +110,6 @@ internal static class ComponentRows
         });
     }
 
-    /// <summary>
-    /// The one refusal the wavelet makes, a lone high-pass sample, made from the geometry alone, so it can be made before
-    /// any row is decoded. A level with no samples is skipped, as the whole-plane reconstruction skips it.
-    /// </summary>
-    /// <exception cref="NotSupportedException">A level one sample wide or high starts at an odd coordinate.</exception>
-    public static void CheckGeometry(TileComponent tile, int resolutions)
-    {
-        for (var r = 1; r < resolutions; r++)
-        {
-            var bounds = tile.Resolutions[r].Bounds;
-            if (bounds.IsEmpty) continue;
-            if (bounds.Width == 1) InverseWavelet.RefuseALoneHighPassSample(bounds.X0);
-            if (bounds.Height == 1) InverseWavelet.RefuseALoneHighPassSample(bounds.Y0);
-        }
-    }
-
     private delegate LevelRows<T> LevelFactory<T>(
         Rect bounds, Rect below, IRowSource<T> source, BandRows<T> hl, BandRows<T> lh, BandRows<T> hh) where T : unmanaged;
 
@@ -139,8 +123,6 @@ internal static class ComponentRows
     {
         if (resolutions < 1 || resolutions > tile.Resolutions.Length)
             throw new ArgumentOutOfRangeException(nameof(resolutions));
-        CheckGeometry(tile, resolutions);
-
         var lowest = new BandRows<T>(tile.Resolutions[0].Bands[0], load);
         IRowSource<T> source = lowest;
         var held = lowest.HeldBytes;
@@ -294,12 +276,13 @@ internal abstract class LevelRows<T> : IRowSource<T> where T : unmanaged
         var y = _next++;
         var height = Bounds.Height;
 
-        // A level one row high has no vertical transform, so its row is ready as soon as it is filtered.
+        // A level one row high has no lifting steps down the columns, so its row is ready as soon as it is filtered.
         var last = height == 1 ? y : y + _lag;
         for (; _step <= last; _step++)
         {
             if (_step < height) Arrive(_step);
             if (height > 1) Lift(_step);
+            else if ((Bounds.Y0 & 1) != 0) HalveLoneRow();
         }
 
         return (Ring, Slot(y));
@@ -324,6 +307,9 @@ internal abstract class LevelRows<T> : IRowSource<T> where T : unmanaged
 
     /// <summary>The vertical steps that run when row <paramref name="t"/> has arrived (or, past the last row, to drain).</summary>
     protected abstract void Lift(int t);
+
+    /// <summary>The vertical transform of a level one row high that starts on an odd row: <see cref="InverseWavelet.LoneHighPass(int)"/>.</summary>
+    protected abstract void HalveLoneRow();
 }
 
 /// <summary>A 5/3 level. Step 1 runs on the even row <c>t - 1</c>, then step 2 on the odd row <c>t - 2</c>; a ring of 4.</summary>
@@ -348,6 +334,8 @@ internal sealed class ReversibleLevel : LevelRows<int>
         high.AsSpan(highOffset, Bounds.Width - Below.Width).CopyTo(row[Below.Width..]);
         InverseWavelet.RowInPlace53(row, Below.Width, Bounds.X0, Bounds.X1, _extended, _lifted);
     }
+
+    protected override void HalveLoneRow() => InverseWavelet.LoneHighPassRow(RingRow(0));
 
     protected override void Lift(int t)
     {
@@ -393,6 +381,8 @@ internal sealed class IrreversibleLevel : LevelRows<float>
             low, lowOffset, Below.X0,
             high, highOffset, Bounds.X0 >> 1,
             _scratch);
+
+    protected override void HalveLoneRow() => InverseWavelet.LoneHighPassRow(RingRow(0));
 
     protected override void Lift(int t)
     {

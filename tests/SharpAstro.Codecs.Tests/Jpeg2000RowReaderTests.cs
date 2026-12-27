@@ -80,7 +80,8 @@ public sealed class Jpeg2000RowReaderTests
         {
             var batch = Math.Min(batches[calls % batches.Length], Math.Max(1, reader.Height));
             var before = reader.NextRow;
-            var wanted = Math.Min(batch, reader.Height - before);
+            // One sample wide at an odd origin has none left one level down: rows of nothing, which all fit any buffer.
+            var wanted = reader.Width == 0 ? reader.Height - before : Math.Min(batch, reader.Height - before);
             var context = $"{what} row {before}";
             int got;
             if (asRgba(calls))

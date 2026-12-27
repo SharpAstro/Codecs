@@ -6,8 +6,7 @@ public static partial class Jpeg2000Decoder
 {
     /// <summary>
     /// Everything <see cref="Jpeg2000RowReader.Open"/> can refuse, in the order a whole decode refuses it and with the
-    /// same code: the JP2 boxes, the headers, the sample budget, tier-2 over the tile-part, and the wavelet's refusal of
-    /// a lone high-pass sample. No coded block is decoded and no sample array is allocated; of what grows with the image's
+    /// same code: the JP2 boxes, the headers, the sample budget and tier-2 over the tile-part. No coded block is decoded and no sample array is allocated; of what grows with the image's
     /// area there is only the code-block bookkeeping.
     /// </summary>
     internal static RowSetup PrepareRows(ReadOnlyMemory<byte> data, int reduce)
@@ -34,7 +33,6 @@ public static partial class Jpeg2000Decoder
         foreach (var tile in components)
         {
             ChargeDecodedPlane(budget, tile);
-            ComponentRows.CheckGeometry(tile, tile.DecodedResolutions);
         }
 
         return new RowSetup(header, components, tilePartData, colour, !IsSycc(colour) && TakesRgba8(header));
