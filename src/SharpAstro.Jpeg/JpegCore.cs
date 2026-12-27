@@ -1417,8 +1417,9 @@ internal ref struct JpegCore
     /// <summary>
     /// The interval is used up and the bit buffer has not reached a marker: some encoders fill each interval up with a
     /// few bytes before its RSTn. Looks for the next marker and, if it is the RSTn that is next in the RST0..RST7 cycle,
-    /// moves behind it. For anything else (another marker, an RSTn out of the cycle, the end of the data) nothing moves,
-    /// so the scan ends as if this had not looked: that is how damaged files have always decoded.
+    /// moves behind it, whether the bytes passed over are padding or damage (nothing here can tell). For anything else
+    /// (another marker, an RSTn out of the cycle, the end of the data) nothing moves, so the scan ends as if this had not
+    /// looked.
     /// </summary>
     private bool SkipToRestartMarker()
     {
