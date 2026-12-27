@@ -14,6 +14,23 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.19
+
+**Jpeg2000: images in more than one tile are read (Codecs #160).** No API change.
+
+- Tiles and tile-parts decode by every whole decode (`Decode`, `DecodeRgba8`, `DecodeGray8`, `DecodeCmyk8`, the facade's
+  `TryDecode` and `TryDecodeIntoRgba8`, `ReadInfo`), at full and reduced resolution. Each tile may carry its own COD,
+  COC, QCD and QCC in its first tile-part header, so a 9/7 tile may stand beside a 5/3 one. A whole decode holds its
+  output and one tile.
+- `Jpeg2000RowReader` reads them too, holding one row of tiles at a time and never the image. `Open` still refuses what
+  `Decode` refuses, with the same exception type, and decodes no code-block.
+- JP2 and JPX files with an empty codestream header box (`jpch`) and an empty compositing layer header box (`jplh`) in
+  front of their only codestream decode as the file without them does.
+- A resolution level one sample wide or high at an odd coordinate, a lone high-pass sample, is now decoded as T.800
+  says, not refused. The edge tiles of a tiled image reach it.
+- A resolution that crosses a multiple of 32,768 has more than one precinct and was read as though it had one. It is
+  now refused by name (`NotSupportedException`).
+
 ## 4.18
 
 **Jpeg: bytes before a restart marker no longer end the picture (Codecs #159).** No API change.

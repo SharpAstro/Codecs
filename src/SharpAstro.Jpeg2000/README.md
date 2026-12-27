@@ -2,8 +2,8 @@
 
 A clean-room JPEG 2000 Part 1 decoder, written for PDF's `/JPXDecode` filter: raw J2K codestreams and JP2 files, 1 to
 16-bit unsigned components, the reversible 5/3 and irreversible 9/7 wavelets, every progression order and any number
-of quality layers. It can decode at reduced resolution without decoding the finest levels at all. Anything outside
-what it handles (tiles, precincts, signed components and more) throws `NotSupportedException` naming the feature,
+of quality layers, in any number of tiles and tile-parts. It can decode at reduced resolution without decoding the
+finest levels at all. Anything outside what it handles (custom precincts, signed components and more) throws `NotSupportedException` naming the feature,
 never a plausible wrong picture. Decode only.
 
 ```bash
@@ -66,7 +66,8 @@ scratch.Release();
 ## Reading a few rows at a time
 
 `Jpeg2000RowReader` goes down an image in order and holds memory that follows the width, not the height. The rows are
-`Decode`'s (and `DecodeRgba8`'s), byte for byte, at full or reduced resolution.
+`Decode`'s (and `DecodeRgba8`'s), byte for byte, at full or reduced resolution. Of a tiled image it holds one row of
+tiles at a time, so its memory follows the width and the tiles' height.
 
 ```csharp
 using var reader = Jpeg2000RowReader.Open(jp2, reduce: 0);

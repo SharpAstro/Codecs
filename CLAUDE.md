@@ -685,11 +685,12 @@ with no way to tell which one is wrong.
 
 The envelope as of 3.16 (rungs 1, 2 and 5, plus the parts of rungs 3 and 4 that real PDFs carry), and
 everything outside it throws `NotSupportedException` naming the feature *and the rung that owns it*:
-any number of 1-to-16-bit unsigned components of one precision with no subsampling, one tile, one
-tile-part, any number of quality layers, maximal precincts, any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL; 3.44, Codecs #112, with an Internet Archive scan fixture), no code-block style flags; 5/3 with
+any number of 1-to-16-bit unsigned components of one precision with no subsampling, any number of tiles and
+tile-parts (4.19, Codecs #160; see "Tiles" below), any number of quality layers, maximal precincts, any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL; 3.44, Codecs #112, with an Internet Archive scan fixture), no code-block style flags; 5/3 with
 no quantization or 9/7 with scalar quantization (derived or expounded), RCT or ICT when COD asks;
-COC/QCC in the main header, COD/COC/QCD/QCC in the tile-part header (the headers of any number of tiles are read;
-more than one tile or tile-part is refused by `RequireSingleTile`); a raw codestream, or a JP2 file with no `pclr`, `cmap` or `cdef` box.
+COC/QCC in the main header, COD/COC/QCD/QCC in a tile's first tile-part header; a raw codestream, or a JP2 file with
+no `pclr`, `cmap` or `cdef` box. Refused: custom precincts, a resolution crossing a multiple of 32,768, POC, PPM/PPT,
+SOP/EPH, RGN, subsampling, and signed or mixed depths.
 
 ```
 Jpeg2000Decoder      (public: Decode(codestream or JP2[, reduce]) / ReductionFor / IsCodestream / IsJp2;
@@ -815,6 +816,27 @@ the caller's dimensions; a raw J2K codestream carries its own, so rung 1's budge
 what the stream itself declares. That bounds amplification without bounding absolute size. Rung 4's
 PDF entry point gets the tighter anchor.
 
+### Tiles (4.19, Codecs #160)
+
+`CodestreamHeader.Tiles` holds each tile's rectangle, parts and styles (the tile's COC, its COD, the main COC, the main
+COD, and so for QCC and QCD), and every decode takes a tile's header through `ForTile`. A whole decode of more than one
+tile (`Jpeg2000Decoder.Tiles.cs`) decodes each as an image of one tile is, converts it with the same pixel pass and copies it
+into place; an image of one tile writes straight into its output. The fixtures are `Fixtures/jpeg2000-tiles` (lossless,
+with their source beside them) and `jpeg2000-tiles-lossy` (9/7, compared with `opj_decompress`), made by
+`make-fixtures.sh`, with `splice-tiles.py` for what `opj_compress` cannot write. `Jpeg2000TileTests`,
+`Jpeg2000TileHeaderTests` and the row reader tests walk them; `tests/mutation/lists/jpeg2000-tiles.py` holds their bugs.
+
+The traps:
+
+- **A resolution with no sample has no packet**, not even an empty one (B.6). Odd tile origins make such levels.
+- **A lone sample at an odd coordinate is halved** (`InverseWavelet.LoneHighPass`), and an edge tile reaches it.
+- **The default precinct is 32,768 square**, anchored at 0, so a resolution crossing a multiple of it has two packets
+  where one is read. It is refused, after the size ceilings, so hostile sizes stay invalid data.
+- **Wavelet and component transform are per tile.** Ask the tile, never tile 0. The same goes for the reduction cap,
+  which is the fewest levels of any component in any tile.
+- **A tile's place at a reduction is `CeilDivPow2` of each edge**, so the places partition the image. A tile with no
+  sample there is skipped, and is not read at all.
+
 ### Reduced resolution (rung 5) is a decode of less
 
 `Decode(data, reduce)` leaves out the `reduce` finest resolution levels (`opj_decompress -r`), and
@@ -918,8 +940,14 @@ a change to either belongs in both. The whole decodes do not use it: they are th
 - **When a ring row is released:** a row is handed out only after the last lifting step that reads or writes it has run
   (`lag` rows after it arrived, 5 for the 9/7 and 3 for the 5/3), so the slot it takes over is finished with.
 - **Measured** (4.14, 7,200 x 5,400 RGB 9/7, 5.8 MB, 512 rows a call; `--jpeg2000-rows-report`, table in `roadmap/jpx.md`): peak working set 84 MiB against 714 for `Decode`, CPU 0.97x of it.
-- **`Open` refuses what `Decode` refuses**, through the same code (`PrepareRows`: boxes, headers, budget charges,
-  tier-2), so a new refusal in the whole decode belongs there too.
+- **`Open` refuses what `Decode` refuses**, through the same code (`PrepareRows`: boxes, headers, ceilings, budget
+  charges, tier-2 over every tile), so a new refusal in the whole decode belongs there too.
+- **Tiles (4.19): one row of tiles is held.** `Open` runs each tile's geometry and tier-2 and drops them, since with
+  small tiles the code-block bookkeeping of all of them is as large as the image. A row of tiles is built again when its
+  first row is asked for, with `Jpeg2000SampleBudget.Unmetered()` (`Open` charged it), and dropped after its last.
+  Each tile has its own engine and strip, so a strip ends at the row of tiles and the pixels are copied to the tile's
+  columns (a tile as wide as the image writes straight in). One `Tier1BlockRows` serves them all, so `BlocksDecoded`
+  counts over every row of tiles. The parsed headers of every tile are kept.
 - `tests/mutation/lists/jpeg2000-rows.py` holds its deliberate bugs; run two or three with `--only`.
 
 ### Registered with the facade in 3.16
