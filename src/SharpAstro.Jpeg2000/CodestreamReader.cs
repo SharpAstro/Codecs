@@ -113,24 +113,6 @@ internal static class CodestreamReader
     public static bool LooksLikeCodestream(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && data[0] == 0xFF && data[1] == 0x4F && data[2] == 0xFF && data[3] == 0x51;
 
-    /// <summary>
-    /// Refuses an image in more than one tile or tile-part, which the row reader does not decode yet, and returns the
-    /// header with that one tile's styles in place of the main header's.
-    /// </summary>
-    /// <exception cref="NotSupportedException">The image has more than one tile or tile-part.</exception>
-    public static CodestreamHeader RequireSingleTile(CodestreamHeader header)
-    {
-        if (header.Siz.TileCount != 1)
-            throw new NotSupportedException(
-                $"JPEG 2000: this codestream has {header.Siz.TileCount} tiles; only single-tile images are " +
-                "implemented. Multiple tiles are rung 3.");
-        if (header.TileParts.Count != 1)
-            throw new NotSupportedException(
-                $"JPEG 2000: this tile is split into {header.TileParts.Count} tile-parts, which is rung 3.");
-
-        return header.ForTile(header.Tiles[0]);
-    }
-
     /// <summary>Parses the main header and each tile's first tile-part header, and indexes the tile-parts.</summary>
     /// <exception cref="InvalidDataException">The codestream is malformed.</exception>
     /// <exception cref="NotSupportedException">It uses a feature this decoder does not implement.</exception>

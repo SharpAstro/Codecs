@@ -151,24 +151,17 @@ public class Jpeg2000TileHeaderTests
             Pnm.Read(Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg2000-tiles", "tiles-single-own-cod.pgm")).Samples);
     }
 
-    /// <summary>The row reader refuses more than one tile or tile-part until it reads them.</summary>
-    [Theory]
-    [InlineData("tiles-gray37x23.j2k")]
-    [InlineData("tiles-rgb37x23.j2k")]
-    [InlineData("tiles-planar4.j2k")]
-    [InlineData("tiles-tpr37x23.j2k")]
-    [InlineData("tiles-jp2-rgb.jp2")]
-    public void ATiledImage_IsRefusedByTheRowReader(string name) =>
-        Should.Throw<NotSupportedException>(() => Jpeg2000RowReader.Open(Fixture(name)));
-
-    /// <summary>One tile in two parts is refused by the row reader as well as two tiles of one part.</summary>
+    /// <summary>One tile in two parts is read by the row reader, its packets going on into the second.</summary>
     [Fact]
-    public void OneTileInTwoParts_IsRefusedByTheRowReader()
+    public void OneTileInTwoParts_IsReadByTheRowReader()
     {
         var bytes = new Synthetic(tiles: 1).Part(0, 0).Part(0, 1).Build();
 
         CodestreamReader.Read(bytes).Tiles[0].Parts.Length.ShouldBe(2);
-        Should.Throw<NotSupportedException>(() => Jpeg2000RowReader.Open(bytes)).Message.ShouldContain("tile-parts");
+        using var reader = Jpeg2000RowReader.Open(bytes);
+        var rows = new ushort[reader.Width * reader.Components * reader.Height];
+        reader.ReadRows(rows).ShouldBe(reader.Height);
+        rows.ShouldEqualSamples(Jpeg2000Decoder.Decode(bytes).Samples);
     }
 
     /// <summary>

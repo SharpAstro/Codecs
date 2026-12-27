@@ -288,7 +288,7 @@ public class Jpeg2000TileTests
     /// A raw 8-bit 5/3 codestream whose every packet is empty, so it is all mid-grey: one tile-part a tile, each with a
     /// zero bit for every packet it may hold. <paramref name="secondTile"/> are the second tile's header segments.
     /// </summary>
-    private static byte[] Empty(
+    internal static byte[] Empty(
         int width, int height, int tileWidth, int tileHeight, int components = 1, int levels = 1,
         byte[][]? secondTile = null)
     {

@@ -15,7 +15,7 @@ public sealed class Jpeg2000RowReaderTests
     private static readonly int[][] Batches = [[1], [7], [64], [int.MaxValue], [1, 5, 2, 17, 64, 3]];
 
     public static IEnumerable<TheoryDataRow<string, string>> FixtureFiles() =>
-        Jpeg2000FixtureFiles.In("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw")
+        Jpeg2000FixtureFiles.In("jpeg2000", "jpeg2000-lossy", "jpeg2000-raw", "jpeg2000-tiles", "jpeg2000-tiles-lossy")
             .Select(file => new TheoryDataRow<string, string>(file.Folder, file.Name));
 
     private static byte[] File(string folder, string name) =>
@@ -164,6 +164,8 @@ public sealed class Jpeg2000RowReaderTests
     [Theory]
     [InlineData("jpeg2000", "cblk4-struct64.j2k")]
     [InlineData("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2")]
+    [InlineData("jpeg2000-tiles", "tiles-gray37x23.j2k")]
+    [InlineData("jpeg2000-tiles-lossy", "tiles97-among-53.j2k")]
     public void Open_DecodesNoCodeBlock_AndTheFirstRowsNotAll(string folder, string name)
     {
         using var reader = Jpeg2000RowReader.Open(File(folder, name));
@@ -179,6 +181,91 @@ public sealed class Jpeg2000RowReaderTests
         }
 
         reader.BlocksDecoded.ShouldBeGreaterThan(first);
+    }
+
+    public static IEnumerable<TheoryDataRow<string, string>> TiledFixtureFiles() =>
+        Jpeg2000FixtureFiles.In("jpeg2000-tiles", "jpeg2000-tiles-lossy")
+            .Select(file => new TheoryDataRow<string, string>(file.Folder, file.Name));
+
+    /// <summary>A whole decode decodes each code-block that has a pass once, so a reader that does as many did too.</summary>
+    [Theory]
+    [MemberData(nameof(TiledFixtureFiles))]
+    public void ATiledImage_NoCodeBlockIsDecodedTwice(string folder, string name)
+    {
+        var data = File(folder, name);
+        var levels = Jpeg2000Decoder.ReadInfo(data).DecompositionLevels;
+        for (var reduce = 0; reduce <= levels; reduce++)
+        {
+            var stats = new Jpeg2000DecodeStats();
+            Jpeg2000Decoder.DecodeWithStats(data, reduce, stats);
+
+            using var reader = Jpeg2000RowReader.Open(data, reduce);
+            var row = new ushort[reader.Width * reader.Components * 3];
+            while (reader.ReadRows(row) > 0)
+            {
+            }
+
+            reader.BlocksDecoded.ShouldBe(stats.Blocks, $"{name} reduce {reduce}");
+        }
+    }
+
+    // ============================================================ what is held of a tiled image
+
+    /// <summary>
+    /// The arrays and the code-block bookkeeping the reader holds are those of one row of tiles, so 32 rows of tiles
+    /// hold what 2 do, and nothing is held once a row of tiles has given its last row.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void WhatIsHeldOfATiledImage_DoesNotFollowTheRowsOfTiles(int components)
+    {
+        var few = Held(height: 32);
+        var many = Held(height: 512);
+
+        many.ShouldBe(few);
+        few.Bytes.ShouldBeGreaterThan(0);
+        few.Blocks.ShouldBeGreaterThan(0);
+
+        (long Bytes, int Blocks) Held(int height)
+        {
+            using var reader = Jpeg2000RowReader.Open(Jpeg2000TileTests.Empty(64, height, 16, 16, components));
+            var row = new ushort[reader.Width * components];
+            (long Bytes, int Blocks) most = default;
+            var rows = 0;
+            while (reader.ReadRows(row) > 0)
+            {
+                most = (Math.Max(most.Bytes, reader.HeldBytes), Math.Max(most.Blocks, reader.HeldCodeBlocks));
+
+                // At the end of a row of tiles only the pixels on their way to their columns are left.
+                if (++rows % 16 == 0)
+                {
+                    reader.HeldCodeBlocks.ShouldBe(0, $"after row {rows}");
+                    reader.HeldBytes.ShouldBeLessThan(16 * 8 * components * sizeof(ushort) + 1, $"after row {rows}");
+                }
+            }
+
+            rows.ShouldBe(height);
+            return most;
+        }
+    }
+
+    [Fact]
+    public void ATiledImageDecodeRefuses_IsRefusedByOpen()
+    {
+        // Over the ceiling a plane, a resolution over one precinct, and resolution levels over theirs.
+        byte[][] images =
+        [
+            Jpeg2000TileTests.Empty(1 << 15, 1 << 14, 1 << 14, 1 << 14),
+            Jpeg2000TileTests.Empty(40_000, 8, 20_000, 8),
+            Jpeg2000TileTests.Empty(2_100, 1, 1, 1, components: 64, levels: 32),
+        ];
+
+        foreach (var data in images)
+        {
+            var expected = Should.Throw<Exception>(() => Jpeg2000Decoder.Decode(data)).GetType();
+            Should.Throw<Exception>(() => Jpeg2000RowReader.Open(data)).GetType().ShouldBe(expected);
+        }
     }
 
     /// <summary>
@@ -329,13 +416,17 @@ public sealed class Jpeg2000RowReaderTests
     }
 
     [Theory]
-    [InlineData("dwt5-struct64")]
-    [InlineData("cblk4-struct64")]
-    [InlineData("odd37x23")]
-    [InlineData("flat64")]
-    public void SingleByteMutations_BehaveAsDecode(string name)
+    [InlineData("jpeg2000", "dwt5-struct64.j2k")]
+    [InlineData("jpeg2000", "cblk4-struct64.j2k")]
+    [InlineData("jpeg2000", "odd37x23.j2k")]
+    [InlineData("jpeg2000", "flat64.j2k")]
+    [InlineData("jpeg2000-tiles", "tiles-rgb37x23.j2k")]
+    [InlineData("jpeg2000-tiles", "tiles-interleaved.j2k")]
+    [InlineData("jpeg2000-tiles", "tiles-origin33x21.j2k")]
+    [InlineData("jpeg2000-tiles-lossy", "tiles97-among-53.j2k")]
+    public void SingleByteMutations_BehaveAsDecode(string folder, string name)
     {
-        var original = Jpeg2000ResourceLimitTests.Fixture(name);
+        var original = File(folder, name);
         for (var offset = 0; offset < original.Length; offset += 7)
         {
             foreach (var xor in new byte[] { 0x01, 0x80, 0xFF })
@@ -350,6 +441,9 @@ public sealed class Jpeg2000RowReaderTests
     [Theory]
     [InlineData("jpeg2000", "cblk4-struct64.j2k")]
     [InlineData("jpeg2000-lossy", "ia-addresssettingfo01miss-p1-crop512.jp2")]
+    [InlineData("jpeg2000-tiles", "tiles-layers-tpl.j2k")]
+    [InlineData("jpeg2000-tiles", "tiles-jp2-rgb.jp2")]
+    [InlineData("jpeg2000-tiles-lossy", "tiles97-rgb37x23.j2k")]
     public void TruncatedStreams_BehaveAsDecode(string folder, string name)
     {
         var data = File(folder, name);
