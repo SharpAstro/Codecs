@@ -46,6 +46,14 @@ internal readonly record struct Jp2Layout(int CodestreamStart, int CodestreamLen
 /// <c>jpx </c> or <c>jpxb</c>) is read the same way when it holds one Part 1 picture; the JPX boxes that
 /// compose a picture from several parts are refused, as a Part 2 codestream is by the codestream reader.
 /// <para>
+/// <b>The codestream header (<c>jpch</c>) and compositing layer header (<c>jplh</c>) boxes</b> describe one
+/// codestream and one layer. A file with one of each in front of its only codestream, as some writers
+/// put them even when they hold nothing, is that one picture, so they are passed over. What would change
+/// the picture is refused: a box inside either that changes what the samples mean or composes several,
+/// a second header box of either kind, and, once one was seen, another codestream or header box, a
+/// fragment table or a composition box anywhere after the codestream.
+/// </para>
+/// <para>
 /// <b>What is refused, and why each is a refusal rather than something skipped.</b> The palette
 /// (<c>pclr</c>), component mapping (<c>cmap</c>) and channel definition (<c>cdef</c>) boxes each
 /// change what the decoded components mean: a palette turns one component of indices into three of
@@ -73,19 +81,33 @@ internal static class Jp2Reader
     private const uint ComponentMapping = 0x636D6170; // 'cmap'
     private const uint ChannelDefinition = 0x63646566; // 'cdef'
     private const uint Codestream = 0x6A703263;      // 'jp2c'
+    private const uint CodestreamHeader = 0x6A706368; // 'jpch'
+    private const uint LayerHeader = 0x6A706C68;     // 'jplh'
+    private const uint FragmentTable = 0x6674626C;   // 'ftbl'
+    private const uint Composition = 0x636F6D70;     // 'comp'
 
-    // Part 2 (JPX) boxes that change what the file's picture is: a codestream split into fragments, a
-    // second codestream's header, compositing layers and their colour groups, opacity, codestream
-    // registration and a composition. A file with any of them is not a single Part 1 picture.
+    // Part 2 (JPX) boxes that change what the file's picture is: a codestream split into fragments,
+    // colour groups, opacity, codestream registration and a composition. A file with any of them is not
+    // a single Part 1 picture.
     private static readonly (uint Type, string Name, string Meaning)[] JpxStructureBoxes =
     [
-        (0x6674626C, "ftbl", "a fragment table (the codestream is stored in pieces)"),
-        (0x6A706368, "jpch", "a codestream header (more than one codestream)"),
-        (0x6A706C68, "jplh", "a compositing layer header"),
+        (FragmentTable, "ftbl", "a fragment table (the codestream is stored in pieces)"),
         (0x63677270, "cgrp", "a colour group"),
         (0x6F706374, "opct", "an opacity box"),
         (0x63726567, "creg", "a codestream registration box"),
-        (0x636F6D70, "comp", "a composition box"),
+        (Composition, "comp", "a composition box"),
+    ];
+
+    // What, inside a jpch or a jplh, changes the picture: these say what the samples mean or how several
+    // are combined. Everything else there (a label, a resolution) is metadata and skipped.
+    private static readonly (uint Type, string Name, string Meaning)[] BoxesRefusedInsideAHeader =
+    [
+        (Palette, "pclr", "a palette box"),
+        (ComponentMapping, "cmap", "a component mapping box"),
+        (ChannelDefinition, "cdef", "a channel definition box"),
+        (0x63677270, "cgrp", "a colour group"),
+        (0x6F706374, "opct", "an opacity box"),
+        (0x63726567, "creg", "a codestream registration box"),
     ];
 
     /// <summary>True when <paramref name="data"/> begins with the JP2 signature box.</summary>
@@ -103,6 +125,8 @@ internal static class Jp2Reader
         var offset = Signature.Length;
         var sawFileType = false;
         var sawHeader = false;
+        var sawCodestreamHeader = false;
+        var sawLayerHeader = false;
         Jp2Colour? colour = null;
 
         while (offset < data.Length)
@@ -116,7 +140,8 @@ internal static class Jp2Reader
                     // I.5.2: the brand list must name 'jp2 ', or 'jpx ' / 'jpxb' (ISO/IEC 15444-2
                     // M.2.1). A JPX file is read when it is a Part 1 picture in JPX boxes: one
                     // contiguous codestream without Part 2 extensions, a colour method Part 1 defines,
-                    // and none of the boxes that compose a picture from several (refused below).
+                    // and none of the boxes that compose a picture from several (refused below; a
+                    // codestream header and a layer header for that one codestream compose nothing).
                     if (!ListsBrand(body, "jp2 "u8) && !ListsBrand(body, "jpx "u8) && !ListsBrand(body, "jpxb"u8))
                         throw new NotSupportedException(
                             "JPEG 2000: the file type box lists neither the 'jp2 ' nor the 'jpx ' brand, so this " +
@@ -135,8 +160,29 @@ internal static class Jp2Reader
                     if (!sawHeader)
                         throw new InvalidDataException("JPEG 2000: the codestream box comes before the JP2 header box.");
 
-                    // The first codestream is the image (I.5.4); anything after it is not read.
+                    // The first codestream is the image (I.5.4). A file with a jpch or a jplh may describe
+                    // several, so it is looked through for what would make this one only a part.
+                    if (sawCodestreamHeader || sawLayerHeader)
+                        RefuseAnotherPartAfter(data, bodyStart + bodyLength);
                     return new Jp2Layout(bodyStart, bodyLength, colour);
+
+                case CodestreamHeader:
+                    if (sawCodestreamHeader)
+                        throw new NotSupportedException(
+                            "JPEG 2000: the file has a second codestream header box ('jpch'), so more than one " +
+                            "codestream, which this decoder does not read.");
+                    sawCodestreamHeader = true;
+                    ReadHeaderForOneCodestream(body, "jpch");
+                    break;
+
+                case LayerHeader:
+                    if (sawLayerHeader)
+                        throw new NotSupportedException(
+                            "JPEG 2000: the file has a second compositing layer header box ('jplh'), so more " +
+                            "than one layer, which this decoder does not read.");
+                    sawLayerHeader = true;
+                    ReadHeaderForOneCodestream(body, "jplh");
+                    break;
 
                 default:
                     foreach (var (jpxType, name, meaning) in JpxStructureBoxes)
@@ -154,6 +200,56 @@ internal static class Jp2Reader
         }
 
         throw new InvalidDataException("JPEG 2000: the JP2 file has no contiguous codestream box.");
+    }
+
+    /// <summary>
+    /// The inside of a <c>jpch</c> or <c>jplh</c>, one level down: a box that changes the picture is
+    /// refused by name, everything else is skipped.
+    /// </summary>
+    private static void ReadHeaderForOneCodestream(ReadOnlySpan<byte> header, string container)
+    {
+        var offset = 0;
+        while (offset < header.Length)
+        {
+            var (type, bodyStart, bodyLength) = ReadBox(header, offset);
+            foreach (var (refused, name, meaning) in BoxesRefusedInsideAHeader)
+            {
+                if (type == refused)
+                    throw new NotSupportedException(
+                        $"JPEG 2000: the '{container}' box holds {meaning} ('{name}'), which changes the picture " +
+                        "and is not implemented.");
+            }
+
+            offset = bodyStart + bodyLength;
+        }
+    }
+
+    /// <summary>
+    /// The boxes after the first codestream of a file that has a <c>jpch</c> or a <c>jplh</c>: another
+    /// codestream or header box, a fragment table or a composition box says the first codestream is not
+    /// the whole picture. Bytes that are not a whole box (the newline a PDF stream can leave) end the
+    /// look and are no error.
+    /// </summary>
+    private static void RefuseAnotherPartAfter(ReadOnlySpan<byte> data, int offset)
+    {
+        while (TryReadBox(data, offset, out var type, out var bodyStart, out var bodyLength))
+        {
+            var name = type switch
+            {
+                Codestream => "jp2c",
+                CodestreamHeader => "jpch",
+                LayerHeader => "jplh",
+                FragmentTable => "ftbl",
+                Composition => "comp",
+                _ => null,
+            };
+            if (name is not null)
+                throw new NotSupportedException(
+                    $"JPEG 2000: the file has a further '{name}' box after its first codestream, so that " +
+                    "codestream is not the whole picture, which this decoder does not read.");
+
+            offset = bodyStart + bodyLength;
+        }
     }
 
     /// <summary>
@@ -261,17 +357,32 @@ internal static class Jp2Reader
     /// </summary>
     private static (uint Type, int BodyStart, int BodyLength) ReadBox(ReadOnlySpan<byte> data, int offset)
     {
+        if (TryReadBox(data, offset, out var type, out var bodyStart, out var bodyLength))
+            return (type, bodyStart, bodyLength);
+
         if (data.Length - offset < 8)
             throw new InvalidDataException("JPEG 2000: a JP2 box header runs past the end of the file.");
+        if (BinaryPrimitives.ReadUInt32BigEndian(data[offset..]) == 1 && data.Length - offset < 16)
+            throw new InvalidDataException("JPEG 2000: a JP2 box's extended length runs past the end of the file.");
+        throw new InvalidDataException($"JPEG 2000: the JP2 box at offset {offset} declares a length which does not fit.");
+    }
+
+    /// <summary>The box at <paramref name="offset"/>, or false when the bytes there are not a whole one.</summary>
+    private static bool TryReadBox(ReadOnlySpan<byte> data, int offset, out uint type, out int bodyStart, out int bodyLength)
+    {
+        type = 0;
+        bodyStart = bodyLength = 0;
+        if (data.Length - offset < 8)
+            return false;
 
         long length = BinaryPrimitives.ReadUInt32BigEndian(data[offset..]);
-        var type = BinaryPrimitives.ReadUInt32BigEndian(data[(offset + 4)..]);
+        type = BinaryPrimitives.ReadUInt32BigEndian(data[(offset + 4)..]);
         var headerLength = 8;
 
         if (length == 1)
         {
             if (data.Length - offset < 16)
-                throw new InvalidDataException("JPEG 2000: a JP2 box's extended length runs past the end of the file.");
+                return false;
             length = (long)BinaryPrimitives.ReadUInt64BigEndian(data[(offset + 8)..]);
             headerLength = 16;
         }
@@ -283,9 +394,10 @@ internal static class Jp2Reader
         // A negative length here is a 64-bit XLBox above long.MaxValue, which is as malformed as one
         // too short for its own header or longer than the file.
         if (length < headerLength || length > data.Length - offset)
-            throw new InvalidDataException(
-                $"JPEG 2000: a JP2 box at offset {offset} declares {length} bytes, which does not fit.");
+            return false;
 
-        return (type, offset + headerLength, (int)length - headerLength);
+        bodyStart = offset + headerLength;
+        bodyLength = (int)length - headerLength;
+        return true;
     }
 }
