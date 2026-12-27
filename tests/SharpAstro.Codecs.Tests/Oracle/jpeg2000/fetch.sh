@@ -49,18 +49,21 @@ ARCHIVE="$HERE/$ASSET"
 # fetched again.
 if [ -f "$ARCHIVE" ] && ! echo "$ASSET_SHA256 *$ARCHIVE" | sha256sum -c - > /dev/null 2>&1; then
     echo "[jpeg2000 oracle] $ASSET is stale or corrupt (SHA-256 mismatch); deleting it and downloading again"
+    # evidence: $ARCHIVE is one file, the pinned asset name inside this script's own folder; it is git-ignored and failed its pin above.
     rm -f "$ARCHIVE"
 fi
 if [ ! -f "$ARCHIVE" ]; then
     echo "[jpeg2000 oracle] downloading $ASSET"
     # The download goes to $ARCHIVE.part and only takes its final name once it has passed the pin, so a broken
     # transfer can never be mistaken for a cached archive on the next run.
+    # evidence: $ARCHIVE.part is this script's own unfinished download beside it, git-ignored.
     rm -f "$ARCHIVE.part"
     # --fail: a server error (GitHub answered this download with HTTP 504 on 2026-11-09, which turned master
     # red) must be a download failure, not an error page that then "fails" the SHA-256 check; --retry rides
     # out a short outage.
     curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors "$OPJ_BASE/$ASSET" -o "$ARCHIVE.part"
     if ! echo "$ASSET_SHA256 *$ARCHIVE.part" | sha256sum -c -; then
+        # evidence: $ARCHIVE.part was just written by the curl above and failed the pin.
         rm -f "$ARCHIVE.part"
         echo "[jpeg2000 oracle] ERROR: the download of $ASSET does not match its pinned SHA-256" >&2
         exit 1
@@ -74,15 +77,18 @@ echo "$ASSET_SHA256 *$ARCHIVE" | sha256sum -c -
 # Git Bash on Windows: the LINUX tarball carries symlinks (libopenjp2.so ->
 # .so.7) that Git Bash cannot create without developer mode, which is why each
 # platform only ever unpacks its own archive rather than both.
+# evidence: $DIST is dist/ in this script's own folder ($HERE is set under set -eu), git-ignored, holding only what this script unpacked.
 rm -rf "$DIST"
 mkdir -p "$DIST"
 case "$ASSET" in
     *.tar.gz) tar xzf "$ARCHIVE" -C "$DIST" --strip-components=1 ;;
     *.zip)
         TMP="$HERE/.unzip-tmp"
+        # evidence: $TMP is .unzip-tmp in this script's own folder, a name only this script creates.
         rm -rf "$TMP"
         unzip -q "$ARCHIVE" -d "$TMP"
         mv "$TMP"/*/* "$DIST/"
+        # evidence: the same $TMP, holding what the unzip above left behind.
         rm -rf "$TMP"
         ;;
 esac
