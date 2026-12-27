@@ -162,10 +162,10 @@ LOSSY=(
     "lossy97-origin1x1-struct37|struct|37|23|-I -n 3 -d 1,1"
     "lossy97-origin1x0-struct33|struct|33|17|-I -n 2 -d 1,0"
     "lossy97-origin0x1-struct33|struct|33|17|-I -n 2 -d 0,1"
-    # Lone high-pass samples (see the lossless ones above). The 5/3 pair are truncated, so they hold odd values of
-    # both signs, which is what pins how a halved one is rounded.
+    # Lone high-pass samples (see the lossless ones above). The 5/3 pair are truncated. The 512x1 one has odd negative
+    # values in halved positions, which is what pins that they are rounded toward zero.
     "lossy53-lone-origin1x0-noise1x64|noise|1|64|-n 2 -d 1,0 -r 2"
-    "lossy53-lone-origin0x1-noise64x1|noise|64|1|-n 2 -d 0,1 -r 2"
+    "lossy53-lone-origin0x1-noise512x1|noise|512|1|-n 2 -d 0,1 -r 1.07"
     "lossy97-lone-origin1x0-struct1x16|struct|1|16|-I -n 2 -d 1,0"
     "lossy97-lone-origin0x1-struct16x1|struct|16|1|-I -n 2 -d 0,1"
     "lossy97-lone-origin1x1-struct1x1|struct|1|1|-I -n 2 -d 1,1"
