@@ -55,15 +55,18 @@ public static partial class Jpeg2000Decoder
         }
 
         // Decided from the header, before a coded byte is decoded.
-        var header = CodestreamReader.ReadDecodable(codestream);
+        var header = CodestreamReader.Read(codestream);
         var components = header.Siz.Components;
         if (components.Length != 4 || components[0].BitDepth != 8) return null;
 
-        // The planes are all integers or all floats, as for RGBA8.
-        var transform = header.ComponentCoding[0].Transform;
-        foreach (var coding in header.ComponentCoding)
+        // A tile's planes are all integers or all floats, as for RGBA8.
+        if (!EachTileSharesAWavelet(header)) return null;
+        if (header.Tiles.Length > 1)
         {
-            if (coding.Transform != transform) return null;
+            var (image, capped) = TiledImage(header, reduce);
+            var tiled = new byte[checked(image.Width * image.Height * 4)];
+            DecodeTiles(codestream, header, capped, image, 4, WriteCmyk8, tiled, deferIct: false, kept: lease.Arrays);
+            return new Jpeg2000Cmyk8(image.Width, image.Height, tiled);
         }
 
         var planes = DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: false, lease.Arrays);

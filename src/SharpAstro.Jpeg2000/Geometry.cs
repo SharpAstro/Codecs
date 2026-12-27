@@ -81,7 +81,7 @@ internal sealed class CodeBlock(Rect bounds)
     /// </summary>
     public int LBlock { get; set; } = 3;
 
-    /// <summary>Where this block's coded bytes are, as offsets into the tile-part data.</summary>
+    /// <summary>Where this block's coded bytes are, as offsets into the data tier-1 is given.</summary>
     public List<(int Start, int Length)> Segments { get; } = [];
 }
 
@@ -233,8 +233,8 @@ internal sealed class TileComponent
     public required int DecodedResolutions { get; init; }
 
     /// <summary>
-    /// Builds the geometry for one component of a single-tile codestream, from that component's own
-    /// coding style and quantization (COD and QCD with its COC and QCC applied).
+    /// Builds the geometry for one component of one tile, from that component's own coding style and
+    /// quantization in that tile (the header's, which is the tile's when the header is one tile's view).
     /// </summary>
     /// <param name="decodedResolutions">
     /// How many resolution levels from 0 will be reconstructed; only their subbands get coefficient
@@ -246,22 +246,23 @@ internal sealed class TileComponent
     /// </param>
     public static TileComponent Build(
         CodestreamHeader header, int componentIndex, Jpeg2000SampleBudget budget, int decodedResolutions,
-        bool deferBandArrays = false)
+        bool deferBandArrays = false, Rect? tile = null)
     {
         var siz = header.Siz;
         var cod = header.ComponentCoding[componentIndex];
         var quantization = header.ComponentQuantization[componentIndex];
         var component = siz.Components[componentIndex];
 
-        // T.800 Equation B-12. With one tile the tile IS the image region, and
-        // with no subsampling the separation divides out to 1 -- but the formula
-        // is written in full because the coordinates, not the sizes, are what
-        // later equations consume.
+        // T.800 Equation B-12, over the tile (B.3), which the reader has cut to the image; with no tile given, the
+        // image region, which is the one tile. With no subsampling the separation divides out to 1 -- but the formula
+        // is written in full because the coordinates, not the sizes, are what later equations consume. The
+        // coordinates stay absolute: their parity drives the wavelet.
+        var region = tile ?? new Rect(siz.X0, siz.Y0, siz.X1, siz.Y1);
         var bounds = new Rect(
-            CeilDiv(siz.X0, component.HorizontalSeparation),
-            CeilDiv(siz.Y0, component.VerticalSeparation),
-            CeilDiv(siz.X1, component.HorizontalSeparation),
-            CeilDiv(siz.Y1, component.VerticalSeparation));
+            CeilDiv(region.X0, component.HorizontalSeparation),
+            CeilDiv(region.Y0, component.VerticalSeparation),
+            CeilDiv(region.X1, component.HorizontalSeparation),
+            CeilDiv(region.Y1, component.VerticalSeparation));
 
         if (bounds.Area > Jpeg2000Limits.MaxTileComponentSamples)
             throw new InvalidDataException(
@@ -323,6 +324,8 @@ internal sealed class TileComponent
             resolutions[r] = new Resolution { Index = r, Bounds = resolutionBounds, Bands = bands };
         }
 
+        RefuseSeveralPrecincts(resolutions);
+
         return new TileComponent
         {
             Bounds = bounds,
@@ -331,6 +334,28 @@ internal sealed class TileComponent
             DecodedResolutions = decodedResolutions,
         };
     }
+
+    /// <summary>
+    /// The default precinct is 2^15 square and anchored at 0 (T.800 B.6), so a resolution whose own coordinates cross
+    /// a multiple of 32,768 has more than one, and a packet each. Only one packet a resolution is read, so it is
+    /// refused. It comes after the size ceilings, so that hostile sizes stay invalid data.
+    /// </summary>
+    private static void RefuseSeveralPrecincts(Resolution[] resolutions)
+    {
+        foreach (var resolution in resolutions)
+        {
+            var bounds = resolution.Bounds;
+            if (bounds.IsEmpty) continue;
+            if (bounds.X0 >> DefaultPrecinctExponent != (bounds.X1 - 1) >> DefaultPrecinctExponent ||
+                bounds.Y0 >> DefaultPrecinctExponent != (bounds.Y1 - 1) >> DefaultPrecinctExponent)
+                throw new NotSupportedException(
+                    $"JPEG 2000: resolution {resolution.Index} spans ({bounds.X0},{bounds.Y0})-({bounds.X1},{bounds.Y1}), " +
+                    "which crosses a multiple of 32,768 and so has more than one precinct. Precincts are rung 3.");
+        }
+    }
+
+    /// <summary>The exponent of the default precinct size.</summary>
+    private const int DefaultPrecinctExponent = 15;
 
     private static Subband BuildBand(
         BandKind kind, Rect bounds, int exponent, int guardBits, CodingStyle cod, int resolution,

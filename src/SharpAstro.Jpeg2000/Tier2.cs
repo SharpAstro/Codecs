@@ -10,11 +10,11 @@ namespace SharpAstro.Jpeg2000;
 /// got and how many bytes those passes occupy, then hands the byte ranges to
 /// tier-1. It never touches a coefficient.
 /// <para>
-/// The envelope keeps the packet sequence simple: one tile, and maximal precincts
+/// The envelope keeps the packet sequence simple: maximal precincts
 /// so each resolution of each component is a single precinct. That is one packet
 /// per layer, resolution and component, and the five progression orders (LRCP,
 /// RLCP, RPCL, PCRL, CPRL) are the five nestings of those loops, each written out
-/// in <see cref="ReadPackets"/> rather than collapsed, because with several layers
+/// in <c>ReadPackets</c> rather than collapsed, because with several layers
 /// and components they really do visit the packets in different sequences.
 /// </para>
 /// <para>
@@ -28,15 +28,28 @@ namespace SharpAstro.Jpeg2000;
 internal static class Tier2
 {
     /// <summary>
-    /// Reads every packet of the tile-part, populating each code-block's
-    /// inclusion state and coded byte ranges.
+    /// Reads every packet of one tile-part's data, populating each code-block's
+    /// inclusion state and coded byte ranges, as offsets into <paramref name="data"/>.
     /// </summary>
     /// <param name="header">The parsed main header.</param>
     /// <param name="components">Each component's tile-component geometry to fill in.</param>
     /// <param name="data">The tile-part's coded data, starting just after SOD.</param>
-    public static void ReadPackets(CodestreamHeader header, TileComponent[] components, ReadOnlySpan<byte> data)
+    public static void ReadPackets(CodestreamHeader header, TileComponent[] components, ReadOnlySpan<byte> data) =>
+        ReadPackets(header, components, data, [new TilePart(0, 0, 0, data.Length)]);
+
+    /// <summary>
+    /// Reads every packet of one tile, whose data is in <paramref name="parts"/> in order: the packets go on from one
+    /// part to the next with the tag trees, the code-blocks' state and the place in the progression kept, and a packet
+    /// never spans two parts. Each code-block's byte ranges are offsets into <paramref name="data"/>.
+    /// </summary>
+    /// <param name="header">The header as it holds for the tile.</param>
+    /// <param name="components">Each component's tile-component geometry to fill in.</param>
+    /// <param name="data">The data the parts lie in.</param>
+    /// <param name="parts">The tile's parts, in TPsot order, at least one.</param>
+    public static void ReadPackets(
+        CodestreamHeader header, TileComponent[] components, ReadOnlySpan<byte> data, TilePart[] parts)
     {
-        var offset = 0;
+        var cursor = new Cursor(data, parts);
 
         var resolutions = 0;
         foreach (var component in components) resolutions = Math.Max(resolutions, component.Resolutions.Length);
@@ -59,52 +72,72 @@ internal static class Tier2
                     for (var r = 0; r < resolutions; r++)
                         for (var c = 0; c < components.Length; c++)
                             for (var p = 0; p < positions; p++)
-                                offset = Visit(components, c, r, p, l, data, offset);
+                                Visit(components, c, r, p, l, ref cursor);
                 break;
             case ProgressionOrder.Rlcp:
                 for (var r = 0; r < resolutions; r++)
                     for (var l = 0; l < layers; l++)
                         for (var c = 0; c < components.Length; c++)
                             for (var p = 0; p < positions; p++)
-                                offset = Visit(components, c, r, p, l, data, offset);
+                                Visit(components, c, r, p, l, ref cursor);
                 break;
             case ProgressionOrder.Rpcl:
                 for (var r = 0; r < resolutions; r++)
                     for (var p = 0; p < positions; p++)
                         for (var c = 0; c < components.Length; c++)
                             for (var l = 0; l < layers; l++)
-                                offset = Visit(components, c, r, p, l, data, offset);
+                                Visit(components, c, r, p, l, ref cursor);
                 break;
             case ProgressionOrder.Pcrl:
                 for (var p = 0; p < positions; p++)
                     for (var c = 0; c < components.Length; c++)
                         for (var r = 0; r < resolutions; r++)
                             for (var l = 0; l < layers; l++)
-                                offset = Visit(components, c, r, p, l, data, offset);
+                                Visit(components, c, r, p, l, ref cursor);
                 break;
             case ProgressionOrder.Cprl:
                 for (var c = 0; c < components.Length; c++)
                     for (var p = 0; p < positions; p++)
                         for (var r = 0; r < resolutions; r++)
                             for (var l = 0; l < layers; l++)
-                                offset = Visit(components, c, r, p, l, data, offset);
+                                Visit(components, c, r, p, l, ref cursor);
                 break;
             default:
                 throw new NotSupportedException($"JPEG 2000: progression order {header.Progression} is not defined.");
         }
     }
 
-    private static int Visit(TileComponent[] components, int c, int r, int position, int layer,
-        ReadOnlySpan<byte> data, int offset)
+    /// <summary>Where tier-2 has got to: a tile-part, and the offset of the next packet in the data.</summary>
+    private ref struct Cursor(ReadOnlySpan<byte> data, TilePart[] parts)
+    {
+        public readonly ReadOnlySpan<byte> Data = data;
+        private readonly TilePart[] _parts = parts;
+        private int _part;
+        public int Offset = parts[0].Start;
+
+        /// <summary>The end of the current part.</summary>
+        public readonly int End => _parts[_part].Start + _parts[_part].Length;
+
+        /// <summary>Moves past a part that has no more packets.</summary>
+        public void EnterPartWithData()
+        {
+            while (Offset >= End && _part + 1 < _parts.Length) Offset = _parts[++_part].Start;
+        }
+    }
+
+    private static void Visit(TileComponent[] components, int c, int r, int position, int layer, ref Cursor cursor)
     {
         _ = position; // one precinct per resolution: see ReadPackets
         var component = components[c];
-        if (r >= component.Resolutions.Length) return offset;
+        if (r >= component.Resolutions.Length) return;
 
         // B.6: a resolution level with no samples has no precincts, so it has no packet at all, not even an empty one.
         // An odd origin makes one: a level one sample wide or high has nothing below it.
         var resolution = component.Resolutions[r];
-        return resolution.Bounds.IsEmpty ? offset : ReadPacket(resolution, data, offset, layer);
+        if (resolution.Bounds.IsEmpty) return;
+
+        cursor.EnterPartWithData();
+        cursor.Offset = ReadPacket(resolution, cursor.Data[..cursor.End], cursor.Offset, layer);
     }
 
     private static int ReadPacket(Resolution resolution, ReadOnlySpan<byte> data, int offset, int layer)

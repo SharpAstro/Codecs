@@ -6,12 +6,15 @@ namespace SharpAstro.Jpeg2000;
 
 public static partial class Jpeg2000Decoder
 {
+    /// <summary>A facade raster: its size, layout and pixels.</summary>
+    internal readonly record struct Raster(int Width, int Height, int Components, int BitDepth, byte[] Pixels);
+
     /// <summary>
-    /// The wavelet's planes for the facade's raster (gray or RGB, not sYCC), with the 9/7 colour transform left for the
-    /// pixel pass, or null when the image is not one the facade presents, decided from the header before anything is
-    /// decoded. <paramref name="colour"/> is the JP2 colour box (null for a raw codestream).
+    /// The facade's raster (gray or RGB, not sYCC), or null when the image is not one the facade presents, decided from
+    /// the header before anything is decoded. <paramref name="colour"/> is the JP2 colour box (null for a raw
+    /// codestream).
     /// </summary>
-    internal static Planes? PlanesForRaster(ReadOnlySpan<byte> data, int reduce, out Jp2Colour? colour)
+    internal static Raster? DecodeRaster(ReadOnlySpan<byte> data, int reduce, out Jp2Colour? colour)
     {
         var codestream = data;
         colour = null;
@@ -22,9 +25,22 @@ public static partial class Jpeg2000Decoder
             colour = layout.Colour;
         }
 
-        var header = CodestreamReader.ReadDecodable(codestream);
-        if (!Jpeg2000ImageDecoder.Presentable(header.Siz.Components.Length, colour)) return null;
-        return DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true);
+        var header = CodestreamReader.Read(codestream);
+        var components = header.Siz.Components.Length;
+        if (!Jpeg2000ImageDecoder.Presentable(components, colour)) return null;
+
+        var depth = header.Siz.Components[0].BitDepth;
+        if (header.Tiles.Length == 1)
+        {
+            var planes = DecodePlanes(codestream, header, reduce, stats: null, tHeader: 0, deferIct: true);
+            return new Raster(planes.Bounds.Width, planes.Bounds.Height, components, depth, RasterPixels(planes));
+        }
+
+        var (image, capped) = TiledImage(header, reduce);
+        var bytesPerPixel = components * (depth > 8 ? 2 : 1);
+        var pixels = new byte[checked(image.Width * image.Height * bytesPerPixel)];
+        DecodeTiles(codestream, header, capped, image, bytesPerPixel, RasterPixelsInto, pixels, deferIct: true);
+        return new Raster(image.Width, image.Height, components, depth, pixels);
     }
 
     /// <summary>
@@ -34,6 +50,15 @@ public static partial class Jpeg2000Decoder
     /// <see cref="ComponentTransform.InverseIct"/>). Only the image's samples are read, since a plane may be longer.
     /// </summary>
     internal static byte[] RasterPixels(Planes planes)
+    {
+        var bytes = GC.AllocateUninitializedArray<byte>(
+            checked((int)planes.Bounds.Area * planes.Integers.Length * (planes.BitDepth > 8 ? 2 : 1)));
+        RasterPixelsInto(planes, bytes);
+        return bytes;
+    }
+
+    /// <summary><see cref="RasterPixels"/> into a caller's span of exactly the image's bytes.</summary>
+    private static void RasterPixelsInto(Planes planes, Span<byte> bytes)
     {
         var components = planes.Integers.Length;
         var depth = planes.BitDepth;
@@ -48,16 +73,14 @@ public static partial class Jpeg2000Decoder
             if (length < pixels) throw new InvalidDataException("JPEG 2000: a component's samples do not cover the image.");
         }
 
-        var bytes = GC.AllocateUninitializedArray<byte>(checked(pixels * components * (wide ? 2 : 1)));
-
         if (!wide && depth == 8 && components == 1)
         {
             if (planes.Reals[0] is { } real) GrayBytes(real, shift, maximum, bytes);
             else if (planes.Integers[0] is { } integer) GrayBytes(integer, shift, maximum, bytes);
-            return bytes;
+            return;
         }
 
-        var words = wide ? MemoryMarshal.Cast<byte, ushort>(bytes.AsSpan()) : default;
+        var words = wide ? MemoryMarshal.Cast<byte, ushort>(bytes) : default;
         // A local function cannot close over a Span, so the destinations are passed in.
         static void Put(Span<byte> bytes, Span<ushort> words, bool wide, int depth, int maximum, int slot, int level)
         {
@@ -78,7 +101,7 @@ public static partial class Jpeg2000Decoder
                 Put(bytes, words, wide, depth, maximum, i * 3 + 2, PixelLevel.Level(blue, shift, maximum));
             }
 
-            return bytes;
+            return;
         }
 
         for (var c = 0; c < components; c++)
@@ -92,7 +115,5 @@ public static partial class Jpeg2000Decoder
                 for (int i = 0, o = c; i < pixels; i++, o += components) Put(bytes, words, wide, depth, maximum, o, PixelLevel.Level(real[i], shift, maximum));
             }
         }
-
-        return bytes;
     }
 }

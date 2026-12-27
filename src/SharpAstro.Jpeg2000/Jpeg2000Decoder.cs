@@ -102,7 +102,7 @@ public sealed record Jpeg2000Info(
 /// <para>
 /// <b>What this decodes today.</b> A raw J2K codestream, or one in a JP2 file
 /// with no palette, component mapping or channel definition, holding any number of
-/// 1-to-16-bit unsigned components of one precision, in a single tile, at full
+/// 1-to-16-bit unsigned components of one precision, in any number of tiles and tile-parts, at full
 /// resolution, coded in any number of quality layers with maximal precincts and
 /// any of the five progression orders (LRCP, RLCP, RPCL, PCRL, CPRL): losslessly with the reversible 5/3 wavelet, or lossily with
 /// the irreversible 9/7 wavelet and scalar quantization, with or without the
@@ -203,7 +203,7 @@ public static partial class Jpeg2000Decoder
             colour = layout.Colour;
         }
 
-        var header = CodestreamReader.ReadDecodable(codestream);
+        var header = CodestreamReader.Read(codestream);
         var siz = header.Siz;
 
         return new Jpeg2000Info(
@@ -263,7 +263,10 @@ public static partial class Jpeg2000Decoder
         ReadOnlySpan<byte> data, int reduce, Jpeg2000DecodeStats? stats = null, DecodeArrays? kept = null)
     {
         var tHeader = stats is null ? 0 : Stopwatch.GetTimestamp();
-        var header = CodestreamReader.ReadDecodable(data);
+        var header = CodestreamReader.Read(data);
+        CheckSampleOutput(header, reduce);
+        if (header.Tiles.Length > 1) return DecodeTiledSamples(data, header, reduce, stats, tHeader, kept);
+
         var planes = DecodePlanes(data, header, reduce, stats, tHeader, deferIct: false, kept);
 
         var tConvert = stats is null ? 0 : Stopwatch.GetTimestamp();
@@ -299,13 +302,13 @@ public static partial class Jpeg2000Decoder
 
     /// <summary>Every component's geometry at <paramref name="reduce"/> levels down, charged to the budget.</summary>
     private static TileComponent[] BuildComponents(
-        CodestreamHeader header, int reduce, Jpeg2000SampleBudget budget, bool deferBandArrays)
+        CodestreamHeader header, int reduce, Jpeg2000SampleBudget budget, bool deferBandArrays, Rect? tile = null)
     {
         var components = new TileComponent[header.Siz.Components.Length];
         for (var c = 0; c < components.Length; c++)
         {
             components[c] = TileComponent.Build(
-                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce, deferBandArrays);
+                header, c, budget, header.ComponentCoding[c].ResolutionCount - reduce, deferBandArrays, tile);
         }
 
         return components;
@@ -318,18 +321,30 @@ public static partial class Jpeg2000Decoder
         budget.Charge(bounds.Width, bounds.Height);
     }
 
-    /// <summary>
-    /// Header to wavelet: tier-2 over the tile-part, then each component's tier-1 and inverse wavelet, then the
-    /// component transform (unless <paramref name="deferIct"/> and it is the 9/7 one, which the caller applies).
-    /// </summary>
+    /// <summary>The wavelet's planes of an image of one tile. See <see cref="DecodeTilePlanes"/>.</summary>
     /// <param name="kept">A <see cref="Jpeg2000Scratch"/>'s free lists, which outlive the decode; null for this decode's own.</param>
     private static Planes DecodePlanes(
         ReadOnlySpan<byte> data, CodestreamHeader header, int reduce, Jpeg2000DecodeStats? stats, long tHeader,
         bool deferIct, DecodeArrays? kept = null)
     {
+        var tile = header.Tiles[0];
+        var reduced = CapReduce(header, reduce);
+        if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tHeader);
+        return DecodeTilePlanes(data, header.ForTile(tile), tile, reduced, NewBudget(header.Siz), stats, deferIct, kept);
+    }
+
+    /// <summary>
+    /// One tile from header to wavelet: tier-2 over its tile-parts, then each component's tier-1 and inverse wavelet,
+    /// then the component transform (unless <paramref name="deferIct"/> and it is the 9/7 one, which the caller
+    /// applies).
+    /// </summary>
+    /// <param name="header">The header as it holds for <paramref name="tileHeader"/>.</param>
+    /// <param name="reduce">Already capped by <see cref="CapReduce"/> over every tile.</param>
+    private static Planes DecodeTilePlanes(
+        ReadOnlySpan<byte> data, CodestreamHeader header, TileHeader tileHeader, int reduce, Jpeg2000SampleBudget budget,
+        Jpeg2000DecodeStats? stats, bool deferIct, DecodeArrays? kept)
+    {
         var siz = header.Siz;
-        reduce = CapReduce(header, reduce);
-        var budget = NewBudget(siz);
 
         // Cut 6: a component's band arrays and the wavelet's spare buffer are handed to the next component (see
         // DecodeArrays), so they are allocated once per decode, not once per component. With a scratch the lists are
@@ -339,19 +354,15 @@ public static partial class Jpeg2000Decoder
         var inPlace = InverseWavelet.Level >= 7;
 
         var tSetup = stats is null ? 0 : Stopwatch.GetTimestamp();
-        if (stats is not null) stats.HeaderMs = Jpeg2000DecodeStats.Ms(tSetup - tHeader);
-        var components = BuildComponents(header, reduce, budget, deferBandArrays: arrays is not null);
+        var components = BuildComponents(header, reduce, budget, deferBandArrays: arrays is not null, tileHeader.Bounds);
 
-        var part = header.TileParts[0];
-        var tilePartData = data.Slice(part.Start, part.Length);
-
-        // Tier-2 first, over the whole tile-part: it discovers which code-blocks
+        // Tier-2 first, over the whole tile: it discovers which code-blocks
         // carry data and where, without decoding any of it. The components'
-        // packets are interleaved in the tile-part, so it reads them all at once.
+        // packets are interleaved in the tile-parts, so it reads them all at once.
         var tTier2 = stats is null ? 0 : Stopwatch.GetTimestamp();
-        if (stats is not null) stats.SetupMs = Jpeg2000DecodeStats.Ms(tTier2 - tSetup);
-        Tier2.ReadPackets(header, components, tilePartData);
-        if (stats is not null) stats.Tier2Ms = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTier2);
+        if (stats is not null) stats.SetupMs += Jpeg2000DecodeStats.Ms(tTier2 - tSetup);
+        Tier2.ReadPackets(header, components, data, tileHeader.Parts);
+        if (stats is not null) stats.Tier2Ms += Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTier2);
 
         // Then tier-1, block by block, and the inverse wavelet, component by
         // component: in integers for a 5/3 component, in floats for a 9/7 one.
@@ -395,7 +406,7 @@ public static partial class Jpeg2000Decoder
                 {
                     foreach (var block in band.Blocks)
                     {
-                        BlockDecoder.Decode(band, block, tilePartData, blockState);
+                        BlockDecoder.Decode(band, block, data, blockState);
                         if (stats is not null && block.PassCount > 0) stats.Blocks++;
                     }
 
@@ -443,9 +454,9 @@ public static partial class Jpeg2000Decoder
 
         if (stats is not null)
         {
-            stats.WriteOutMs = Jpeg2000DecodeStats.Ms(blockState.WriteTicks);
-            stats.Tier1PassesMs = Jpeg2000DecodeStats.Ms(tier1Ticks - blockState.WriteTicks);
-            stats.WaveletMs = Jpeg2000DecodeStats.Ms(waveletTicks);
+            stats.WriteOutMs += Jpeg2000DecodeStats.Ms(blockState.WriteTicks);
+            stats.Tier1PassesMs += Jpeg2000DecodeStats.Ms(tier1Ticks - blockState.WriteTicks);
+            stats.WaveletMs += Jpeg2000DecodeStats.Ms(waveletTicks);
         }
 
         // G.1.2: the component transform comes between the wavelet and the
@@ -464,7 +475,7 @@ public static partial class Jpeg2000Decoder
             else ComponentTransform.InverseIct(reals[0], reals[1], reals[2], pixels);
         }
 
-        if (stats is not null) stats.ComponentTransformMs = Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTransform);
+        if (stats is not null) stats.ComponentTransformMs += Jpeg2000DecodeStats.Ms(Stopwatch.GetTimestamp() - tTransform);
         return new Planes(integers, reals, imageBounds, siz.Components[0].BitDepth, ictPending);
     }
 

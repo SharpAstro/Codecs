@@ -77,7 +77,17 @@ internal static class OpenJpegOracle
     /// PNM it wrote. <paramref name="extension"/> selects the writer —
     /// <c>.pgm</c> for one component, <c>.ppm</c> for three.
     /// </summary>
-    public static Pnm.Image Decode(byte[] codestream, string extension = ".pgm", params string[] extraArgs)
+    public static Pnm.Image Decode(byte[] codestream, string extension = ".pgm", params string[] extraArgs) =>
+        Run(codestream, extension, Pnm.Read, extraArgs);
+
+    /// <summary>
+    /// As <see cref="Decode"/> to a <c>.raw</c> file, which holds each component's samples in turn, one byte a sample
+    /// at 8 bits, and takes any number of components.
+    /// </summary>
+    public static byte[] DecodeRaw(byte[] codestream, params string[] extraArgs) =>
+        Run(codestream, ".raw", File.ReadAllBytes, extraArgs);
+
+    private static T Run<T>(byte[] codestream, string extension, Func<string, T> read, string[] extraArgs)
     {
         var tools = Resolved.Value;
         if (tools.Decompress is null) throw new InvalidOperationException("OpenJPEG oracle is not available.");
@@ -104,7 +114,7 @@ internal static class OpenJpegOracle
                 throw new InvalidOperationException(
                     $"opj_decompress produced no output (exit {exitCode}).{Environment.NewLine}{log}");
 
-            return Pnm.Read(output);
+            return read(output);
         }
         finally
         {
