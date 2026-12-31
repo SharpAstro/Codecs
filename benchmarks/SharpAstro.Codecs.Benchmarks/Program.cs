@@ -101,6 +101,13 @@ internal static class Program
             return;
         }
 
+        // dotnet run -c Release --project benchmarks/SharpAstro.Codecs.Benchmarks -- --raster-report
+        if (args.Length > 0 && args[0] == "--raster-report")
+        {
+            Environment.Exit(RasterReport.Run());
+            return;
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 }
