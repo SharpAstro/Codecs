@@ -325,6 +325,23 @@ public sealed class JpegIdctEquivalenceTests
         }
     }
 
+    /// <summary>
+    /// A sample is cut to a whole number where it used to be floored. The two part below 0 only, and there both are
+    /// clamped to 0. The reduced transforms' loop and kernels all go through this, so none of them can show it.
+    /// </summary>
+    [Fact]
+    public void Reduced_ASampleIsWhatItsFloorWas()
+    {
+        for (var i = -4000; i <= 4000; i++)
+        {
+            foreach (var v in (float[])[i / 8f, MathF.BitIncrement(i / 8f), MathF.BitDecrement(i / 8f), i / 8f + 0.03f, i * 131.07f])
+            {
+                var floored = (byte)Math.Clamp((int)MathF.Floor(v + 128.5f), 0, 255);
+                if (JpegIdct.Sample(v) != floored) JpegIdct.Sample(v).ShouldBe(floored, $"the sample of {v:R}");
+            }
+        }
+    }
+
     [Fact]
     public void Idct4x4_RefusesSpansItCannotRead()
     {

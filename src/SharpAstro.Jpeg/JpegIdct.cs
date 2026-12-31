@@ -445,7 +445,7 @@ internal static class JpegIdct
         if (b == 1)
         {
             // 2D DC-only: mean of the block = X[0,0] / 8.
-            var dc = Clamp((int)MathF.Floor(data[0] * 0.125f + 128.5f));
+            var dc = Sample(data[0] * 0.125f);
             outPlane[outOffset] = dc;
             return;
         }
@@ -489,7 +489,7 @@ internal static class JpegIdct
                 var acc = 0f;
                 for (var u = 0; u < b; u++)
                     acc += table[u * b + p] * tmp[u * b + q];
-                outPlane[o + q] = Clamp((int)MathF.Floor(acc + 128.5f));
+                outPlane[o + q] = Sample(acc);
             }
         }
     }
@@ -563,20 +563,22 @@ internal static class JpegIdct
     }
 
     /// <summary>
-    /// Output row <paramref name="p"/> of <see cref="Idct4x4"/>, level shifted and floored:
-    /// the sum over u of Table4[u * 4 + p] times row u of the first pass.
+    /// Output row <paramref name="p"/> of <see cref="Idct4x4"/>, level shifted and cut to whole
+    /// numbers (see <see cref="Sample"/>): the sum over u of Table4[u * 4 + p] times row u of the
+    /// first pass. The sums of sixteen 16-bit coefficients times less than 1 are far inside an int,
+    /// so the conversion needs no care for numbers that are not.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<int> Out(
         int p,
         Vector128<float> t0, Vector128<float> t1, Vector128<float> t2, Vector128<float> t3,
         Vector128<float> m0, Vector128<float> m1, Vector128<float> m2, Vector128<float> m3)
-        => Vector128.ConvertToInt32(Vector128.Floor(
+        => Vector128.ConvertToInt32Native(
             Vector128.Create(t0.GetElement(p)) * m0
             + Vector128.Create(t1.GetElement(p)) * m1
             + Vector128.Create(t2.GetElement(p)) * m2
             + Vector128.Create(t3.GetElement(p)) * m3
-            + Vector128.Create(128.5f)));
+            + Vector128.Create(128.5f));
 
     /// <summary>
     /// The 2×2 case of <see cref="IdctReducedScalar"/>, unrolled.
@@ -599,6 +601,12 @@ internal static class JpegIdct
         outPlane[outOffset + outStride + 1] = Sample(b * m01 + d * m11);
     }
 
+    /// <summary>
+    /// A sample from its value: level shifted, rounded and clamped. Cut to a whole number, not
+    /// floored: the two differ below 0 only, where the clamp makes 0 of both, and the floor is a
+    /// function call for every sample in a program compiled ahead of time for any x64 processor
+    /// (it is an instruction from SSE4.1 on).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte Sample(float v) => Clamp((int)MathF.Floor(v + 128.5f));
+    internal static byte Sample(float v) => Clamp((int)(v + 128.5f));
 }
