@@ -67,7 +67,7 @@ M = [
   'return color;'),
  ("a flood's currentColor is black", F, 'both',
   'if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) color = style.Color;',
-  'if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) color = new Rgba32(0, 0, 0);'),
+  'if (v.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) color = new RGBAColor32(0, 0, 0);'),
  ('the composite operator "out" is read as "in"', F, 'both',
   'case "out": op = FilterCompositeOperator.Out; break;',
   'case "out": op = FilterCompositeOperator.In; break;'),
