@@ -1,3 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+
 namespace SharpAstro.Raster;
 
 /// <summary>
@@ -484,32 +488,90 @@ public sealed partial class RgbaImage
         if (from >= to) return;
 
         var pixels = Pixels;
-        var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
-        var rowStart = y * Width;
+        var start = y * Width + from;
+        var row = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Slice(start, to - from);
+        coverage = coverage.Slice(from - x0, to - from);
         var opaque = (uint)color.Red | ((uint)color.Green << 8) | ((uint)color.Blue << 16) | 0xFF000000u;
 
-        for (var x = from; x < to; x++)
+        for (var i = Vector128.IsHardwareAccelerated ? BlendFours(row, coverage, color, opaque) : 0; i < row.Length; i++)
         {
-            var a = CoverageAlpha(alpha, coverage[x - x0]);
+            var a = CoverageAlpha(alpha, coverage[i]);
             if (a == 0) continue;
             if (a == 255)
             {
-                words[rowStart + x] = opaque;
+                row[i] = opaque;
                 continue;
             }
-            BlendPixel(pixels, (rowStart + x) * 4, color.Red, color.Green, color.Blue, a);
+            BlendPixel(pixels, (start + i) * 4, color.Red, color.Green, color.Blue, a);
         }
     }
+
+    /// <summary>
+    /// <see cref="BlendCoverageRow"/> four pixels at a time, for as many whole fours as the row has; returns how many
+    /// pixels that is. Every pixel gets the bytes that <see cref="CoverageAlpha"/> and <see cref="BlendPixel"/> give
+    /// it: the same float product, rounded the same way, and the same integers after it.
+    /// </summary>
+    private static int BlendFours(Span<uint> row, ReadOnlySpan<float> coverage, RGBAColor32 color, uint opaque)
+    {
+        ref var pixels = ref MemoryMarshal.GetReference(row);
+        ref var covered = ref MemoryMarshal.GetReference(coverage);
+        var solid = color.Alpha == 255;
+        var alpha = Vector128.Create((float)color.Alpha);
+        var source = Vector128.Create(color.Red, color.Green, color.Blue, 0, color.Red, color.Green, color.Blue, 0).AsInt16();
+
+        var i = 0;
+        for (; i <= row.Length - 4; i += 4)
+        {
+            var part = Vector128.LoadUnsafe(ref covered, (nuint)i);
+            if (Vector128.LessThanOrEqualAll(part, Vector128<float>.Zero)) continue;
+            if (solid && Vector128.GreaterThanOrEqualAll(part, Vector128<float>.One))
+            {
+                Vector128.Create(opaque).StoreUnsafe(ref pixels, (nuint)i);
+                continue;
+            }
+
+            // Nothing where there is no coverage or none that is a number, and at most all of it.
+            part = Vector128.ConditionalSelect(Vector128.GreaterThan(part, Vector128<float>.Zero), part, Vector128<float>.Zero);
+            part = Vector128.ConditionalSelect(Vector128.GreaterThan(part, Vector128<float>.One), Vector128<float>.One, part);
+            var alphas = (part * alpha + Vector128.Create(RoundingBias)).AsInt32() & Vector128.Create(0xFF);
+
+            // Each pixel's alpha in all four of its 16-bit lanes.
+            alphas |= alphas << 16;
+            var under = Vector128.LoadUnsafe(ref pixels, (nuint)i).AsByte();
+            var low = Over(source, Vector128.WidenLower(under).AsInt16(), Vector128.Shuffle(alphas, Vector128.Create(0, 0, 1, 1)).AsInt16());
+            var high = Over(source, Vector128.WidenUpper(under).AsInt16(), Vector128.Shuffle(alphas, Vector128.Create(2, 2, 3, 3)).AsInt16());
+            Vector128.Narrow(low.AsUInt16(), high.AsUInt16()).AsUInt32().StoreUnsafe(ref pixels, (nuint)i);
+        }
+        return i;
+    }
+
+    /// <summary><see cref="BlendPixel"/> on two pixels. The sum of a colour's two products is at most 255 * 257, all that
+    /// 16 bits hold, and is shifted as the unsigned number it is.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<short> Over(Vector128<short> source, Vector128<short> under, Vector128<short> alpha)
+    {
+        var colour = (source * (alpha + Vector128<short>.One) + under * (Vector128.Create((short)256) - alpha)) >>> 8;
+        var opacity = Vector128.Min(alpha + under - ((under * alpha) >>> 8), Vector128.Create((short)255));
+        return Vector128.ConditionalSelect(Vector128.Create(0, 0, 0, -1, 0, 0, 0, -1), opacity, colour);
+    }
+
+    /// <summary>
+    /// A number from 0 to 255 added to this leaves no bits for a fraction: the sum is rounded to a whole number, to the
+    /// even one at a tie, as <see cref="MathF.Round(float)"/> does, and its lowest byte is that number. Rounding itself
+    /// is an instruction only on x64 processors with SSE4.1: a program compiled ahead of time for any of them calls a
+    /// function for it, for every pixel of every mark.
+    /// </summary>
+    private const float RoundingBias = 1 << 23;
 
     /// <summary>The alpha a pixel covered by <paramref name="coverage"/> takes: coverage scales the source
     /// alpha, which is what makes a half-covered pixel a half-strength mark rather than a differently
     /// coloured one.</summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static byte CoverageAlpha(byte alpha, float coverage)
     {
         if (coverage <= 0f) return 0;
         if (coverage > 1f) coverage = 1f;
-        return (byte)Math.Clamp(MathF.Round(alpha * coverage), 0, 255);
+        return (byte)BitConverter.SingleToInt32Bits(alpha * coverage + RoundingBias);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

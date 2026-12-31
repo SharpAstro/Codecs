@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace SharpAstro.Raster;
 
@@ -102,20 +103,22 @@ public sealed class PolygonRasterizer
         var yEnd = Math.Min(target.Top + target.Height - 1, (int)MathF.Ceiling(maxY));
         if (yStart > yEnd) return;
 
-        // The row buffer is all zero between rows (and between calls): each row clears exactly the columns
-        // its spans wrote, [lo, hi], and hands over only those. It used to clear and hand over the whole
-        // surface width, so a small fill on a wide page cleared and scanned the row twice for every row it
-        // covered, which was 40% of rendering a page of 2,400 small fills.
+        // The row buffer is all zero between rows (and between calls): each row clears the columns its spans
+        // wrote, between lo and hi and in the blocks they touched, and hands over only those. It used to clear and
+        // hand over the whole surface width, so a small fill on a wide page cleared and scanned the row twice for
+        // every row it covered, which was 40% of rendering a page of 2,400 small fills.
         if (_coverage.Length < target.Width) _coverage = new float[target.Width];
         var coverage = _coverage.AsSpan(0, target.Width);
 
         _active.Clear();
         var next = 0;
         var weight = 1f / _subSamples;
+        var shift = target.BlockShift;
 
         for (var py = yStart; py <= yEnd; py++)
         {
             int lo = int.MaxValue, hi = -1;
+            var blocks = 0UL;
             RowsSwept++;
 
             var rowBottom = py + 1f;
@@ -161,15 +164,24 @@ public sealed class PolygonRasterizer
                         : winding != 0;
                     if (!inside) continue;
 
-                    AddSpan(coverage, crossings[c].X, crossings[c + 1].X, weight, ref lo, ref hi);
+                    AddSpan(coverage, crossings[c].X, crossings[c + 1].X, weight, shift, ref lo, ref hi, ref blocks);
                 }
             }
 
             if (hi < lo) continue;
-            var touched = coverage[lo..(hi + 1)];
-            target.MaxRow(py, lo, touched);
-            touched.Clear();
+            if (CoverageMask.AreNear(lo, hi, shift)) HandOver(target, coverage, py, lo, hi + 1);
+            else
+            {
+                while (CoverageMask.TakeRun(ref blocks, shift, lo, hi, out var from, out var to)) HandOver(target, coverage, py, from, to);
+            }
         }
+    }
+
+    private static void HandOver(CoverageMask target, Span<float> coverage, int y, int from, int to)
+    {
+        var touched = coverage[from..to];
+        target.MaxRow(y, from, touched);
+        touched.Clear();
     }
 
     private static readonly Comparison<Edge> ByYMin = static (p, q) => p.YMin.CompareTo(q.YMin);
@@ -251,9 +263,11 @@ public sealed class PolygonRasterizer
     /// <summary>
     /// Adds <paramref name="weight"/> coverage across [xa, xb), exact at both ends. The fractional
     /// endpoints are where horizontal anti-aliasing comes from, so this is deliberately not a
-    /// rounded span. Widens [<paramref name="lo"/>, <paramref name="hi"/>] to the columns it wrote.
+    /// rounded span. Widens [<paramref name="lo"/>, <paramref name="hi"/>] to the columns it wrote, and adds
+    /// their blocks to <paramref name="blocks"/>.
     /// </summary>
-    private static void AddSpan(Span<float> coverage, float xa, float xb, float weight, ref int lo, ref int hi)
+    private static void AddSpan(Span<float> coverage, float xa, float xb, float weight, int shift, ref int lo, ref int hi,
+        ref ulong blocks)
     {
         if (xb <= xa) return;
 
@@ -262,13 +276,15 @@ public sealed class PolygonRasterizer
         if (xb > width) xb = width;
         if (xb <= xa) return;
 
-        var ia = (int)MathF.Floor(xa);
-        var ib = (int)MathF.Floor(xb);
+        // Neither is below 0, so cutting the fraction off is the floor of it, and costs no call where that is one.
+        var ia = (int)xa;
+        var ib = (int)xb;
 
         // Both inside the row: xa is at least 0 and below xb, which is at most the width.
         if (ia < lo) lo = ia;
         var last = Math.Min(ib, width - 1);
         if (last > hi) hi = last;
+        blocks |= CoverageMask.BlocksOf(ia, last, shift);
 
         if (ia == ib)
         {
@@ -277,7 +293,20 @@ public sealed class PolygonRasterizer
         }
 
         coverage[ia] += (ia + 1 - xa) * weight;
-        for (var i = ia + 1; i < ib && i < width; i++) coverage[i] += weight;
+        AddTo(coverage[(ia + 1)..ib], weight);
         if (ib < width) coverage[ib] += (xb - ib) * weight;
+    }
+
+    private static void AddTo(Span<float> values, float weight)
+    {
+        var i = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            ref var first = ref MemoryMarshal.GetReference(values);
+            var each = Vector128.Create(weight);
+            for (; i <= values.Length - 4; i += 4) (Vector128.LoadUnsafe(ref first, (nuint)i) + each).StoreUnsafe(ref first, (nuint)i);
+        }
+
+        for (; i < values.Length; i++) values[i] += weight;
     }
 }
