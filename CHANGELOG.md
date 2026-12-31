@@ -14,6 +14,37 @@ it -- the `env:` block in `.github/workflows/dotnet.yml` (35 lines of prose abov
 longer holds the number) and the header comment in `Directory.Build.props`. Entries below 3.10 are
 those notes, verbatim in substance. 3.4 has no recorded note; it was never written down.
 
+## 4.20
+
+**Raster and Jpeg: no function call for a pixel, and a mark pays for the columns it touches (Codecs #164).** One new
+method, and no pixel changes.
+
+- `RgbaImage.BlendCoverageRow`, which every flushed `CoverageMask` goes through, blends four pixels at a time. It rounded
+  each channel with `MathF.Round`. In a program published ahead of time for any x64 processor that is a function call;
+  it is an instruction from SSE4.1 on, and in a build, which is compiled for the machine it runs on, so no benchmark of a
+  build shows it.
+- `CoverageMask` keeps, a bit for each of up to 64 blocks of columns, what a row holds. Flushing the outline of a large
+  box used to blend and clear all of its inside. A window onto the caller's own array keeps none and is flushed as a
+  rectangle, as before.
+- `CoverageMask.MaxRow` and the inside of a polygon's spans write several columns at a time. New:
+  `CoverageMask.MaxRun(y, x0, x1, value)`, the inside of a level line in one call.
+- A JPEG decoded at 1/2, 1/4 or 1/8 cuts each sample to a whole number where it floored it. The two differ below 0 only,
+  where the clamp makes 0 of both.
+- Measured on an Intel i7-10700, programs published ahead of time, the quickest run in microseconds, with the new
+  `--raster-report` of the benchmarks:
+
+  | | any x64, 4.19 | any x64, 4.20 | SSE4.2, 4.19 | SSE4.2, 4.20 |
+  | --- | ---: | ---: | ---: | ---: |
+  | a large fill, opaque | 1,569 | 253 | 1,200 | 246 |
+  | a large fill, half clear | 2,427 | 544 | 1,950 | 524 |
+  | 400 small boxes | 815 | 620 | 747 | 617 |
+  | 400 round shapes of 10 px | 1,560 | 1,350 | 1,500 | 1,368 |
+  | 20 outlines of a large box | 37,324 | 5,746 | 31,686 | 5,722 |
+  | 400 level lines, pixel by pixel | 2,581 | 1,359 | 2,118 | 1,351 |
+  | a photo at 1/2 | 22,763 | 13,443 | 12,917 | 12,558 |
+
+  A photo at 1/4 and 1/8 takes as long as before.
+
 ## 4.19
 
 **Jpeg2000: images in more than one tile are read (Codecs #160).** No API change.
