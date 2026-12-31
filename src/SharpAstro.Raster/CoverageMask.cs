@@ -1,3 +1,7 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+
 namespace SharpAstro.Raster;
 
 /// <summary>
@@ -10,10 +14,11 @@ namespace SharpAstro.Raster;
 /// operation's coverage first, by <see cref="MaxRow(int, int, ReadOnlySpan{float})"/> rather than by addition, makes an overlap
 /// idempotent, which is what one stroke actually means.</para>
 ///
-/// <para>Only the rectangle an operation touched is composited and cleared, so a drawing made of
-/// thousands of small marks pays for each mark's own pixels. It used to be the rows alone, each across
-/// the whole surface: on a 1,448 px wide page of 2,400 small fills that full-width walk was 40% of the
-/// render.</para>
+/// <para>Only what an operation touched is composited and cleared, so a drawing made of thousands of small marks pays
+/// for each mark's own pixels. It used to be the rows alone, each across the whole surface: on a 1,448 px wide page of
+/// 2,400 small fills that full-width walk was 40% of the render. Then it was the rectangle around the operation, which
+/// for the outline of a box is all of its inside: so each row keeps which of its columns were touched, in up to 64
+/// blocks of them.</para>
 ///
 /// <para><b>A mask can hold a band of a larger picture</b> (<see cref="Top"/>): its rows are
 /// <c>Top..Top + Height - 1</c>, and <see cref="Row"/>, <see cref="MaxRow(int, int, ReadOnlySpan{float})"/>,
@@ -27,6 +32,9 @@ public sealed class CoverageMask
     // a larger picture otherwise.
     private readonly int _start;
     private readonly int _stride;
+    // For each row the blocks of columns that hold something, a bit for each, of 1 << BlockShift columns. None for a
+    // window onto the caller's array, whose rows are read rather than flushed.
+    private readonly ulong[]? _touched;
     private int _dirtyTop = int.MaxValue;
     private int _dirtyBottom = int.MinValue;
     private int _dirtyLeft = int.MaxValue;
@@ -56,6 +64,8 @@ public sealed class CoverageMask
         Height = height;
         _coverage = new float[checked(width * height)];
         _stride = width;
+        _touched = new ulong[height];
+        BlockShift = ShiftFor(width);
     }
 
     /// <summary>
@@ -89,6 +99,37 @@ public sealed class CoverageMask
         _coverage = coverage;
         _start = start;
         _stride = stride;
+        BlockShift = ShiftFor(width);
+    }
+
+    // The smallest blocks, of 16 columns or more, of which 64 span the width.
+    private static int ShiftFor(int width) => Math.Max(4, 32 - BitOperations.LeadingZeroCount((uint)(width - 1)) - 6);
+
+    /// <summary>How far a column is shifted for the number of its block.</summary>
+    internal int BlockShift { get; }
+
+    /// <summary>The blocks from the one that holds column <paramref name="left"/> to the one that holds <paramref name="right"/>.</summary>
+    internal static ulong BlocksOf(int left, int right, int shift) =>
+        (ulong.MaxValue << (left >> shift)) & (ulong.MaxValue >> (63 - (right >> shift)));
+
+    /// <summary>Whether two columns are in one block or in two neighbouring ones, so that no block between them is empty.</summary>
+    internal static bool AreNear(int left, int right, int shift) => (right >> shift) - (left >> shift) < 2;
+
+    /// <summary>
+    /// Takes the first run of neighbouring blocks out of <paramref name="blocks"/> and gives the columns it spans, up to
+    /// but not including <paramref name="to"/>, no further than from <paramref name="left"/> to <paramref name="right"/>
+    /// (the outermost columns that hold anything). False when there is none.
+    /// </summary>
+    internal static bool TakeRun(ref ulong blocks, int shift, int left, int right, out int from, out int to)
+    {
+        (from, to) = (0, 0);
+        if (blocks == 0) return false;
+        var first = BitOperations.TrailingZeroCount(blocks);
+        var end = first + BitOperations.TrailingZeroCount(~(blocks >> first));
+        blocks = end < 64 ? blocks & (ulong.MaxValue << end) : 0;
+        from = Math.Max(first << shift, left);
+        to = (int)Math.Min((long)end << shift, right + 1L);
+        return true;
     }
 
     public int Width { get; }
@@ -162,20 +203,38 @@ public sealed class CoverageMask
         var to = Math.Min(values.Length, Width - x0);
         if (to <= 0) return;
 
-        var row = _coverage.AsSpan(_start + held * _stride + x0, to);
-        int first = -1, last = -1;
+        var first = 0;
+        while (first < to && values[first] <= 0f) first++;
+        if (first == to) return;
+        var last = to - 1;
+        while (values[last] <= 0f) last--;
 
-        for (var x = 0; x < to; x++)
+        Raise(_coverage.AsSpan(_start + held * _stride + x0 + first, last + 1 - first), values.Slice(first, last + 1 - first));
+        Touch(x0 + first, x0 + last, held);
+    }
+
+    /// <summary>The larger of the two in every place, but nothing where there is no coverage.</summary>
+    private static void Raise(Span<float> row, ReadOnlySpan<float> values)
+    {
+        var x = 0;
+        if (Vector128.IsHardwareAccelerated)
         {
-            var v = values[x];
-            if (v <= 0f) continue;
-            if (v > row[x]) row[x] = v;
-            if (first < 0) first = x;
-            last = x;
+            ref var held = ref MemoryMarshal.GetReference(row);
+            ref var given = ref MemoryMarshal.GetReference(values[..row.Length]);
+            for (; x <= row.Length - 4; x += 4)
+            {
+                var v = Vector128.LoadUnsafe(ref given, (nuint)x);
+                var h = Vector128.LoadUnsafe(ref held, (nuint)x);
+                var raised = Vector128.GreaterThan(v, Vector128<float>.Zero) & Vector128.GreaterThan(v, h);
+                Vector128.ConditionalSelect(raised, v, h).StoreUnsafe(ref held, (nuint)x);
+            }
         }
 
-        if (first < 0) return;
-        Touch(x0 + first, x0 + last, held);
+        for (; x < row.Length; x++)
+        {
+            var v = values[x];
+            if (v > 0f && v > row[x]) row[x] = v;
+        }
     }
 
     /// <summary>Unions a single pixel, for marks too small to have a span. <paramref name="y"/> is the picture's row.</summary>
@@ -187,11 +246,51 @@ public sealed class CoverageMask
         var i = _start + held * _stride + x;
         if (value > _coverage[i]) _coverage[i] = value;
 
-        Touch(x, x, held);
+        if (_touched is not null) _touched[held] |= 1UL << (x >> BlockShift);
+        Widen(x, x, held);
+    }
+
+    /// <summary>
+    /// Unions one value into the picture's row <paramref name="y"/> from column <paramref name="x0"/> up to, but not
+    /// including, <paramref name="x1"/>: the inside of a level line. A row the mask does not hold is ignored, and so
+    /// are the columns past its edges.
+    /// </summary>
+    public void MaxRun(int y, int x0, int x1, float value)
+    {
+        var held = y - Top;
+        x0 = Math.Max(x0, 0);
+        x1 = Math.Min(x1, Width);
+        if ((uint)held >= (uint)Height || x0 >= x1 || value <= 0f) return;
+
+        var row = _coverage.AsSpan(_start + held * _stride + x0, x1 - x0);
+        var x = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            ref var first = ref MemoryMarshal.GetReference(row);
+            var v = Vector128.Create(value);
+            for (; x <= row.Length - 4; x += 4)
+            {
+                var h = Vector128.LoadUnsafe(ref first, (nuint)x);
+                Vector128.ConditionalSelect(Vector128.GreaterThan(v, h), v, h).StoreUnsafe(ref first, (nuint)x);
+            }
+        }
+
+        for (; x < row.Length; x++)
+        {
+            if (value > row[x]) row[x] = value;
+        }
+
+        Touch(x0, x1 - 1, held);
     }
 
     // The dirty rows are counted from the mask's first row, not the picture's: they are the image's rows in FlushTo.
     private void Touch(int left, int right, int y)
+    {
+        if (_touched is not null) _touched[y] |= BlocksOf(left, right, BlockShift);
+        Widen(left, right, y);
+    }
+
+    private void Widen(int left, int right, int y)
     {
         if (y < _dirtyTop) _dirtyTop = y;
         if (y > _dirtyBottom) _dirtyBottom = y;
@@ -213,31 +312,31 @@ public sealed class CoverageMask
         ArgumentNullException.ThrowIfNull(image);
         if (IsEmpty) return;
 
-        if (color.Alpha != 0)
+        var small = AreNear(_dirtyLeft, _dirtyRight, BlockShift);
+        for (var y = _dirtyTop; y <= _dirtyBottom; y++)
         {
-            var top = Math.Max(0, _dirtyTop);
-            var bottom = Math.Min(image.Height - 1, _dirtyBottom);
-            var left = Math.Max(0, _dirtyLeft);
-            var right = Math.Min(image.Width - 1, _dirtyRight);
-
-            // Coverage scales the source alpha, which is what makes a half-covered pixel a half strength
-            // mark rather than a differently coloured one: RgbaImage.CoverageAlpha, a row at a time.
-            for (var y = top; y <= bottom && left <= right; y++)
+            var blocks = ulong.MaxValue;
+            if (_touched is not null) (blocks, _touched[y]) = (_touched[y], 0);
+            if (small) FlushRun(image, color, y, _dirtyLeft, _dirtyRight + 1);
+            else
             {
-                image.BlendCoverageRow(y, left, Row(y + Top)[left..(right + 1)], color);
+                while (TakeRun(ref blocks, BlockShift, _dirtyLeft, _dirtyRight, out var from, out var to)) FlushRun(image, color, y, from, to);
             }
-        }
-
-        var clearFrom = Math.Max(0, _dirtyLeft);
-        var clearLength = Math.Min(Width - 1, _dirtyRight) - clearFrom + 1;
-        for (var y = Math.Max(0, _dirtyTop); y <= _dirtyBottom && y < Height; y++)
-        {
-            _coverage.AsSpan(_start + y * _stride + clearFrom, clearLength).Clear();
         }
 
         _dirtyTop = int.MaxValue;
         _dirtyBottom = int.MinValue;
         _dirtyLeft = int.MaxValue;
         _dirtyRight = int.MinValue;
+    }
+
+    private void FlushRun(RgbaImage image, RGBAColor32 color, int y, int from, int to)
+    {
+        var run = _coverage.AsSpan(_start + y * _stride + from, to - from);
+        var seen = Math.Min(to, image.Width) - from;
+        // Coverage scales the source alpha, which is what makes a half-covered pixel a half strength
+        // mark rather than a differently coloured one: RgbaImage.CoverageAlpha, a row at a time.
+        if (color.Alpha != 0 && y < image.Height && seen > 0) image.BlendCoverageRow(y, from, run[..seen], color);
+        run.Clear();
     }
 }
